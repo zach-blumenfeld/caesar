@@ -140,6 +140,9 @@ def phase(text: str, detail: str = "") -> None:
     if PHASE["text"] != text:
         PHASE["text"] = text
         say(ERR, ("  * ", f"bold {ACCENT}"), (text, "bold"), (("  " + show.one_line(detail, 90)) if detail else "", "dim"))
+        if PHASE.get("console") and not PHASE.get("linked"):      # once a turn: where to watch it being built
+            PHASE["linked"] = True
+            say(ERR, ("    watch it step by step: ", "dim"), (PHASE["console"], "cyan"))
 
 
 def building(verb: str, args: dict) -> None:
@@ -218,7 +221,7 @@ class Asker:
 def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = False, console_url: str | None = None) -> int:
     """One task or one reply: print the note, and on stderr what it took. On a terminal the note
     is rendered as Markdown, its code highlighted; piped, it is the note's own text."""
-    began, PHASE["text"] = time.monotonic(), ""
+    began, PHASE["text"], PHASE["linked"] = time.monotonic(), "", False
     working = ERR.status("working, Ctrl-C stops", spinner="dots") if ERR.is_terminal and not quiet else contextlib.nullcontext()
     if isinstance(caesar.approve, Asker):
         caesar.approve.spinner = working if ERR.is_terminal and not quiet else None
@@ -510,13 +513,16 @@ DAWN = {}                            # `run`: what /dawn calls, set by `main` on
 def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = False, source: str = "", effort: str = "") -> int:
     """Ask what to read and for how long (unless told), then let caesar work alone: digests
     written by `dawn.prepare`, the shell verb off, `dawn.Approver` in the person's place."""
+    asked = not source or not effort
     if not source:
         say(ERR, ("\nDawn", f"bold {ACCENT}"), ("  caesar reads what you have done and builds procedures from it. Nobody has to watch.", "dim"))
         say(ERR, ("  No model sees a transcript: only short outlines with keys, addresses, emails and paths taken out,", "dim"))
         say(ERR, ("  and never a tool's output or a file's contents. What should it read?", "dim"))
-        options = [(title, str(root) + ("" if root.is_dir() else "  (not found here)")) for title, root in dawn.SOURCES.values()] + [("A file or folder", "you give the path")]
+        options = ([(title, str(root) + ("" if root.is_dir() else "  (not found here)")) for title, root in dawn.SOURCES.values()]
+                   + [("Your past runs with caesar", f"what you asked caesar on profile {profile.name}, and what it did"), ("A file or folder", "you give the path")])
+        names = list(dawn.SOURCES) + [dawn.OWN]
         chosen = setup.pick(ask_terminal, tell, options, 0)
-        source = list(dawn.SOURCES)[chosen] if chosen < len(dawn.SOURCES) else ask_terminal("  path: ").strip()
+        source = names[chosen] if chosen < len(names) else ask_terminal("  path: ").strip()
     if not effort:
         say(ERR, ("  How long may it take?", "dim"))
         efforts = list(dawn.EFFORTS)
@@ -538,6 +544,13 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
             chat.name, chat.on_reply = name, activity
     session = "dawn-" + work.name
     say(ERR, ("dawn: ", f"bold {ACCENT}"), f"{count} sessions outlined in {work / 'digests'}; working alone for up to {minutes} minutes", (f"   session {session}", "dim"))
+    try:                                                 # somewhere to watch the procedures being built
+        PHASE["console"] = profiles.open_console(profile, lambda t: say(ERR, (t, "dim")))
+        say(ERR, ("dawn: ", f"bold {ACCENT}"), "watch every run as it happens: ", (PHASE["console"], "cyan"))
+        if asked and sys.stdin.isatty() and not ask_terminal("  open it in the browser now? [Y/n]: ").strip().lower().startswith("n"):
+            webbrowser.open(PHASE["console"])
+    except profiles.ProfileError as exc:
+        say(ERR, (f"dawn: no console to watch in ({exc}); /history shows it afterwards", "dim"))
     shell, here = os.environ.get("CAESAR_SHELL"), Path.cwd()
     os.environ["CAESAR_SHELL"] = "0"
     try:
@@ -615,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--history", nargs="?", const="all", metavar="SESSION", help="show what a session did, sub-agents included, and stop; with no session, list the sessions")
     parser.add_argument("--profile", metavar="NAME", help="the profile to run on (default: the default profile, or CAESAR_PROFILE)")
     parser.add_argument("--console", action="store_true", help="open the aip console on the profile in the browser: every run, step by step; and stop")
-    parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex or a path; "
+    parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex, caesar (this profile's own past runs) or a path; "
                         "EFFORT is taste, lunch, afternoon or overnight. With neither, it asks")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
     parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
@@ -686,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
             chat.name, chat.on_reply = name, activity
     caesar = Caesar(chats, Limits(args.depth, args.fanout, args.agents), workdir=args.workdir,
                     on_event=None if args.quiet else progress, uses=uses, approve=Asker(args.yes))
+    PHASE["console"] = config.console or ""
     DAWN["run"] = lambda p, source="", effort="": run_dawn(p, chats, uses, first, args.quiet, source, effort)
     if profile is not None and (args.dawn is not None or getattr(profile, "dawn", False)):
         given = (args.dawn or []) + ["", ""]

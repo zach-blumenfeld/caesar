@@ -71,7 +71,7 @@ not built.
 
 `/dawn` (or `caesar --dawn claude lunch`) has caesar read what the person has already done and
 build procedures from it, with nobody watching. It asks what to read (Claude Code sessions, Codex
-sessions, a file or folder) and for how long (a ten-minute taste, lunch break, an afternoon, overnight), then works
+sessions, the profile's own past runs with caesar, a file or folder) and for how long (a ten-minute taste, lunch break, an afternoon, overnight), then works
 alone and reports. Run again, it reads only what is new since the last time. Started from the
 walk-through, it names the profile.
 

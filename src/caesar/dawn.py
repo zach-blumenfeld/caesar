@@ -36,6 +36,7 @@ SOURCES = {
     "claude": ("Claude Code sessions", Path.home() / ".claude" / "projects"),
     "codex": ("Codex sessions", Path.home() / ".codex" / "sessions"),
 }
+OWN = "caesar"                       # the source that is this profile's own record: what the person asked caesar, and what it did
 
 SECRET_SHAPES = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
@@ -154,6 +155,47 @@ def sessions(source: str, since: float = 0.0) -> list[Path]:
     return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+def own_runs(since: float = 0.0, cap: int = 5000):
+    """This profile's own sessions with caesar, newest first, each as (when, outline): what the
+    person asked and how it ended, turn by turn, with the verbs it took. Dawn's own sessions are
+    left out. Redacted like any other source."""
+    from datetime import datetime
+
+    from aip import Client
+
+    from caesar import show
+    client = Client()
+    for name, began, _, _, _ in show.sessions(client, 500):
+        try:
+            when = datetime.fromisoformat(began).timestamp()
+        except ValueError:
+            when = 0.0
+        if name.startswith("dawn-") or when <= since:
+            continue
+        lines = []
+        for run in show.session(client, name):
+            if run["depth"]:
+                continue
+            lines.append("person: " + redact(" ".join(str(run["task"]).split()))[0][:600])
+            verbs = [f"{verb} ({status})" for verb, _, status, _ in run["steps"]]
+            if verbs:
+                lines.append("  (verbs: " + ", ".join(verbs[:40]) + ")")
+            if run["end"]:
+                lines.append("agent: " + redact(" ".join(str(run["end"]).split()))[0][:300])
+        yield when, "\n".join(lines)[:cap]
+
+
+def outlines(source: str, since: float):
+    """A source's sessions, newest first, each as (what groups it, when, outline)."""
+    if source == OWN:
+        for when, text in own_runs(since):
+            yield "caesar", when, text
+        return
+    for path in sessions(source, since):
+        text = digest(path) if path.suffix == ".jsonl" else redact(path.read_text(encoding="utf-8", errors="replace")[:6000])[0]
+        yield str(path.parent), path.stat().st_mtime, text
+
+
 def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> tuple[Path, int, float]:
     """Write the digests the agent will read, under a new folder of the profile's. The folder,
     how many sessions went in, and the newest one's time."""
@@ -169,18 +211,14 @@ def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> t
             (work / "digests" / f"{sheets:03}.md").write_text(sheet, encoding="utf-8")
             sheet = ""
 
-    for path in sessions(source, since):
+    for group, when, text in outlines(source, since):
         if kept >= most:
             break
-        if path.suffix == ".jsonl":
-            text = digest(path)
-        else:
-            text = redact(path.read_text(encoding="utf-8", errors="replace")[:6000])[0]
-        if len(text) < 200:
+        if len(text) < (60 if source == OWN else 200):
             continue
-        kept, newest = kept + 1, max(newest, path.stat().st_mtime)
-        project = projects.setdefault(str(path.parent), chr(ord("A") + len(projects) % 26) + (str(len(projects) // 26) if len(projects) > 25 else ""))
-        entry = f"## Session {kept}, project {project}, {time.strftime('%Y-%m-%d', time.localtime(path.stat().st_mtime))}\n\n{text}\n\n"
+        kept, newest = kept + 1, max(newest, when)
+        project = projects.setdefault(group, chr(ord("A") + len(projects) % 26) + (str(len(projects) // 26) if len(projects) > 25 else ""))
+        entry = f"## Session {kept}, project {project}, {time.strftime('%Y-%m-%d', time.localtime(when))}\n\n{text}\n\n"
         if len(sheet) + len(entry) > 16_000:            # the read verb shows 20,000 characters of a file
             flush()
         sheet += entry
@@ -191,7 +229,7 @@ def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> t
 def brief(source: str, effort: str, count: int, sheets: int, earlier: list[str]) -> str:
     """The task dawn gives the agent."""
     title, minutes, _, most, _ = EFFORTS[effort]
-    kind = SOURCES[source][0] if source in SOURCES else "files the person pointed at"
+    kind = SOURCES[source][0] if source in SOURCES else "of this person's earlier sessions with you" if source == OWN else "files the person pointed at"
     before = (f"Earlier dawns on this profile built: {', '.join(earlier)}. Do not build those again; when the digests show one of them "
               "falling short, change it with `edit_procedure` and publish it with `revise: true`.\n\n") if earlier else ""
     return f"""This is dawn. Nobody is watching and nobody will answer: do not finish with a question. You have about {minutes} minutes.
