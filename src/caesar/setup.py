@@ -207,16 +207,17 @@ def choose_memory(ask, tell) -> tuple[str, dict]:
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}$")
 
 
-def choose_start(ask, tell, taken) -> tuple[str, str]:
-    """Step three. The new profile's name and the line about it."""
+def choose_start(ask, tell, taken) -> tuple[str, str, bool]:
+    """Step three. The new profile's name, the line about it, and whether dawn comes next (it
+    then names the profile itself)."""
     tell("\n3 of 3  How to start", "bold accent")
     tell("  This makes a profile: a name for this memory. Make as many as you like; one is the default,", "dim")
     tell("  and `caesar --profile NAME` runs on another.", "dim")
     start = pick(ask, tell, [("Bare", "The stock catalog and nothing else. Caesar learns as you work."),
-                             ("Dawn", "Point caesar at what you have already done (Claude or Codex sessions, a folder, anything) and it "
-                                      "builds procedures from it, unattended. Not built yet: it is the next thing to land.")], 0)
+                             ("Dawn", "Point caesar at what you have already done (Claude or Codex sessions, a folder) and it builds "
+                                      "procedures from it, unattended, and names the profile. Secrets are stripped before any model reads a word.")], 0)
     if start == 1:
-        tell("  Dawn is not here yet. Starting bare; /dawn will take this profile there when it lands.", "yellow")
+        return "dawn-" + profiles.secrets.token_hex(2), "", True
     free = [a for a in profiles.APES if a not in taken] or ["ape"]
     guess = random.choice(free)
     while True:
@@ -225,7 +226,7 @@ def choose_start(ask, tell, taken) -> tuple[str, str]:
             break
         tell("  lower-case letters, digits and dashes, and not a name already taken", "yellow")
     about = ask("  one line about it (Enter for none): ").strip()
-    return name, about
+    return name, about, False
 
 
 def walk(ask, tell, own_folder=None) -> profiles.Profile:
@@ -246,7 +247,7 @@ def walk(ask, tell, own_folder=None) -> profiles.Profile:
     taken = profiles.read()[0]
     while True:
         kind, given = choose_memory(ask, tell)
-        name, about = choose_start(ask, tell, taken)
+        name, about, dawn = choose_start(ask, tell, taken)
         try:
             made = profiles.create(name, about, kind, {**given, "default": "yes"}, lambda text: tell("  " + text, "dim"))
             break
@@ -258,6 +259,7 @@ def walk(ask, tell, own_folder=None) -> profiles.Profile:
         tell(f"  caesar published to its catalog: {said}", "dim")
     tell(f"\nProfile {made.name} is ready and is the default. Memory: {made.server}" + (f"   Neo4j Browser: {made.browser}" if made.browser else ""), "green")
     tell("  /evolve   lets caesar rewrite its own procedure. It asks before every change and its tests must pass.", "dim")
-    tell("  /dawn     (not built yet) builds procedures from your past work; run it again later to go further.", "dim")
+    tell("  /dawn     builds procedures from your past work, unattended; run it again later and it picks up where it stopped.", "dim")
     tell("  /setup    comes back here for another profile.   /console  opens the record of everything it did.", "dim")
+    made.dawn = dawn                                     # for the caller: dawn is to run next
     return made

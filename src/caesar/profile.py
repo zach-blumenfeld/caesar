@@ -282,6 +282,38 @@ def stop(profile: Profile) -> list[str]:
     return stopped
 
 
+def rename(profile: Profile, name: str, about: str = "") -> Profile:
+    """Give a profile another name (dawn names the one it wakes). Its server is stopped, its
+    folder moved and its server started again; a container keeps the name it was made with."""
+    profiles, default = read()
+    if name == profile.name or name in profiles or profile.name not in profiles:
+        if about and profile.name in profiles:
+            profile.about = about
+            profiles[profile.name] = profile
+            write(profiles, default)
+        return profile
+    pid, old = profile.home / "server.pid", profile.home
+    if pid.is_file():
+        try:
+            os.killpg(int(pid.read_text()), 15)
+        except (OSError, ValueError):
+            pass
+        pid.unlink(missing_ok=True)
+        wait(lambda: not answers(profile.server), 30)
+    was = profile.name
+    profile.name, profile.about = name, about or profile.about
+    if old.is_dir():
+        old.rename(profile.home)
+        config = profile.home / "server.toml"
+        if config.is_file():
+            config.write_text(config.read_text(encoding="utf-8").replace(str(old), str(profile.home)), encoding="utf-8")
+    profiles = {(name if key == was else key): (profile if key == was else value) for key, value in profiles.items()}
+    write(profiles, name if default == was else default)
+    if profile.managed:
+        ensure(profile)
+    return profile
+
+
 def publish_caesar(profile: Profile, folder: Path) -> str:
     """Put caesar's own procedure in the profile's catalog, so its runs are of a published
     revision. What `aip publish` said."""

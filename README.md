@@ -54,9 +54,8 @@ The first time `caesar` is started at a terminal it asks three things and then o
 2. **Memory.** Where the catalog and the run records live: a file on this machine, Neo4j in a
    container caesar starts (the default; Docker or Podman), a Neo4j Aura database, or an AIP
    server that already exists.
-3. **How to start.** Bare, with the stock catalog. (Dawn, which builds procedures from past
-   work, is not built yet.) The answer makes a **profile**: a name, a line about it, and that
-   memory.
+3. **How to start.** Bare, with the stock catalog, or dawn (below). The answer makes a
+   **profile**: a name, a line about it, and that memory.
 
 `caesar --setup` (or `/setup`) asks again and makes another profile; the last one made is the
 default. `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
@@ -67,6 +66,26 @@ Profiles are in `~/.config/caesar/profiles.toml`, which caesar writes. What one 
 machine (its server's configuration, log, and the file store) is under
 `~/.local/share/caesar/profiles/NAME/`. Moving a profile's memory from one kind to another is
 not built.
+
+## Dawn
+
+`/dawn` (or `caesar --dawn claude lunch`) has caesar read what the person has already done and
+build procedures from it, with nobody watching. It asks what to read (Claude Code sessions, Codex
+sessions, a file or folder) and for how long (a ten-minute taste, lunch break, an afternoon, overnight), then works
+alone and reports. Run again, it reads only what is new since the last time. Started from the
+walk-through, it names the profile.
+
+What it may see and do is fixed in `src/caesar/dawn.py`, not left to the prompt:
+
+- No model is shown a transcript. It reads outlines: the person's typed words and the agent's
+  prose, cut short, never a tool's output or a file's contents, with anything shaped like a key,
+  an email, an address or a home folder replaced, and projects lettered instead of named.
+- It works in a folder of its own with the shell verb off.
+- In the person's place, the only things allowed are trying and publishing a procedure it built
+  in that folder. A folder holding anything shaped like a secret is not published.
+- Past its time and a quarter more, the models stop answering. What was published stays.
+
+Trying a procedure runs the scripts the model wrote for it, on this machine, unattended.
 
 ## Models
 
@@ -169,8 +188,7 @@ procedure; `aip runs --session <session>` shows what an agent did, step by step.
 
 ## Known limits
 
-- Dawn (building procedures from past sessions) is not built; neither is moving a profile's
-  memory between kinds. The Aura and Podman paths are written but have not been run.
+- Moving a profile's memory between kinds is not built. The Aura and Podman paths are written but have not been run.
 - One model call per verb, with the whole plan prompt each time. Nothing is cached between calls
   beyond what the endpoint does on its own.
 - A script sees its run's record as of the run's last stop, so `recall` is one verb behind; the

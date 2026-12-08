@@ -24,6 +24,7 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
+from caesar import dawn
 from caesar import profile as profiles
 from caesar import setup, show
 from caesar.config import USES, ConfigError, config_path, export_decision, init, load
@@ -318,7 +319,7 @@ HELP = """\
 /setup    the walk-through again: models, memory, a new profile
 /console  open the console in the browser: every run on this profile, step by step (or ask caesar to; outside: caesar --console)
 /evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
-/dawn     (not built yet) build procedures from your past work, unattended
+/dawn     build procedures from your past work (Claude or Codex sessions, a folder), unattended; again later, it goes on from there
 /init     write a commented configuration file to edit by hand, if there is none
 /exit     leave (also /quit, or Ctrl-D); Ctrl-C drops the line being typed, or stops a task
 Any other line is a task, or the reply to what caesar last asked.
@@ -503,6 +504,62 @@ def show_console(profile: profiles.Profile) -> int:
     return 0
 
 
+DAWN = {}                            # `run`: what /dawn calls, set by `main` once the models are built
+
+
+def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = False, source: str = "", effort: str = "") -> int:
+    """Ask what to read and for how long (unless told), then let caesar work alone: digests
+    written by `dawn.prepare`, the shell verb off, `dawn.Approver` in the person's place."""
+    if not source:
+        say(ERR, ("\nDawn", f"bold {ACCENT}"), ("  caesar reads what you have done and builds procedures from it. Nobody has to watch.", "dim"))
+        say(ERR, ("  No model sees a transcript: only short outlines with keys, addresses, emails and paths taken out,", "dim"))
+        say(ERR, ("  and never a tool's output or a file's contents. What should it read?", "dim"))
+        options = [(title, str(root) + ("" if root.is_dir() else "  (not found here)")) for title, root in dawn.SOURCES.values()] + [("A file or folder", "you give the path")]
+        chosen = setup.pick(ask_terminal, tell, options, 0)
+        source = list(dawn.SOURCES)[chosen] if chosen < len(dawn.SOURCES) else ask_terminal("  path: ").strip()
+    if not effort:
+        say(ERR, ("  How long may it take?", "dim"))
+        efforts = list(dawn.EFFORTS)
+        effort = efforts[setup.pick(ask_terminal, tell, [(t, f"about {m} minutes; reads up to {n} sessions, builds at most {k} procedures") for t, m, n, k, _ in dawn.EFFORTS.values()], 1)]
+    before = dawn.record(profile)
+    since = max((run["until"] for run in before if run["source"] == source), default=0.0)
+    work, count, newest = dawn.prepare(profile, source, effort, since)
+    sheets = len(list((work / "digests").glob("*.md")))
+    if not count:
+        say(OUT, "dawn: nothing new to read there" + (" since the last dawn" if since else ""))
+        return 0
+    earlier = sorted({name for run in before for name in run.get("built", [])})
+    minutes, agents = dawn.EFFORTS[effort][1], dawn.EFFORTS[effort][4]
+    until = time.monotonic() + minutes * 60 * 1.25
+    approver = dawn.Approver(work, tell)
+    timed = {name: Counted(dawn.Timed(chat.chat, until)) for name, chat in chats.items()}
+    if not quiet:
+        for name, chat in timed.items():
+            chat.name, chat.on_reply = name, activity
+    session = "dawn-" + work.name
+    say(ERR, ("dawn: ", f"bold {ACCENT}"), f"{count} sessions outlined in {work / 'digests'}; working alone for up to {minutes} minutes", (f"   session {session}", "dim"))
+    shell, here = os.environ.get("CAESAR_SHELL"), Path.cwd()
+    os.environ["CAESAR_SHELL"] = "0"
+    try:
+        os.chdir(work)                                   # the status lines read paths against the working directory
+        caesar = Caesar(timed, Limits(2, 4, agents), workdir=str(work), on_event=None if quiet else progress, uses=uses, approve=approver)
+        code = turn(caesar, first, dawn.brief(source, effort, count, sheets, earlier), session, quiet)
+    finally:
+        os.chdir(here)
+        os.environ.pop("CAESAR_SHELL") if shell is None else os.environ.__setitem__("CAESAR_SHELL", shell)
+    note = next((((Client().run_record(row.run_id).result or {}).get("note") or "") for row in Client().runs(name=AGENT, session=session)), "")
+    dawn.record(profile, {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "source": source, "effort": effort, "until": newest, "sessions": count,
+                          "built": approver.published, "session": session})
+    name, about = dawn.named(note)
+    if name and profile.name.startswith("dawn-"):
+        profiles.rename(profile, name, about)
+        say(OUT, "dawn named this profile ", (profile.name, f"bold {ACCENT}"), (f"  {about}", "dim"))
+    elif about and not profile.about:
+        profiles.rename(profile, profile.name, about)
+    say(OUT, (f"dawn published {len(approver.published)} procedure(s): " + (", ".join(approver.published) or "none"), "bold"), ("   their folders: " + str(work), "dim"))
+    return code
+
+
 def command(text: str, models, session: str = "", console_url: str | None = None, profile: profiles.Profile | None = None) -> bool:
     """Carry out one slash command of the prompt loop; False when it is to leave."""
     name = text.split()[0]
@@ -533,8 +590,10 @@ def command(text: str, models, session: str = "", console_url: str | None = None
         else:
             show_console(profile)
     elif name == "/dawn":
-        say(OUT, ("dawn is not built yet. ", "bold"), ("It will read what you have done (Claude or Codex sessions, a folder), build and test "
-            "procedures from it unattended, and publish them to this profile; run again, it picks up where it stopped.", "dim"))
+        if profile is None or DAWN.get("run") is None:
+            problem("dawn needs a profile; /setup makes one", OUT)
+        else:
+            DAWN["run"](profile)
     elif name == "/session":
         say(OUT, "session ", (session, f"bold {ACCENT}"), (f"   come back to it with: caesar --session {session}", "dim"))
     elif name == "/history":
@@ -556,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--history", nargs="?", const="all", metavar="SESSION", help="show what a session did, sub-agents included, and stop; with no session, list the sessions")
     parser.add_argument("--profile", metavar="NAME", help="the profile to run on (default: the default profile, or CAESAR_PROFILE)")
     parser.add_argument("--console", action="store_true", help="open the aip console on the profile in the browser: every run, step by step; and stop")
+    parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex or a path; "
+                        "EFFORT is taste, lunch, afternoon or overnight. With neither, it asks")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
     parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
     parser.add_argument("--stop", action="store_true", help="stop the server (and container) caesar started for the profile, and stop")
@@ -597,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
             greet()
             greeted = True
             profile = run_setup() or profile
-            if args.setup and not args.task:
+            if args.setup and not args.task and not getattr(profile, "dawn", False):
                 return 0
             config = load()
         if profile is not None:
@@ -625,6 +686,15 @@ def main(argv: list[str] | None = None) -> int:
             chat.name, chat.on_reply = name, activity
     caesar = Caesar(chats, Limits(args.depth, args.fanout, args.agents), workdir=args.workdir,
                     on_event=None if args.quiet else progress, uses=uses, approve=Asker(args.yes))
+    DAWN["run"] = lambda p, source="", effort="": run_dawn(p, chats, uses, first, args.quiet, source, effort)
+    if profile is not None and (args.dawn is not None or getattr(profile, "dawn", False)):
+        given = (args.dawn or []) + ["", ""]
+        if given[1] and given[1] not in dawn.EFFORTS:
+            problem(f"the effort is one of: {', '.join(dawn.EFFORTS)}")
+            return 1
+        code = DAWN["run"](profile, given[0], given[1])
+        if args.dawn is not None:
+            return code
     session = args.session or new_session()
     if args.task:
         return turn(caesar, first, " ".join(args.task), session, args.quiet, config.console)
