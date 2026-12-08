@@ -12,3 +12,4 @@ dist/
 .DS_Store
 *.pem
 *.key
+docs/USER_EXPERIENCE.md
