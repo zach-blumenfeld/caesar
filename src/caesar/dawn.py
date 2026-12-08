@@ -140,7 +140,8 @@ def digest(path: Path, cap: int = 5000) -> str:
                     tools = []
                 spoke = spoke or who == "person"
                 lines.append(f"{who}: {text}")
-    return "\n".join(lines)[:cap] if spoke else ""
+    text = "\n".join(lines)
+    return (text if len(text) <= cap else text[:cap] + "\n(this outline stops here on purpose; the session went on)") if spoke else ""
 
 
 def sessions(source: str, since: float = 0.0) -> list[Path]:
@@ -182,7 +183,8 @@ def own_runs(since: float = 0.0, cap: int = 5000):
                 lines.append("  (verbs: " + ", ".join(verbs[:40]) + ")")
             if run["end"]:
                 lines.append("agent: " + redact(" ".join(str(run["end"]).split()))[0][:300])
-        yield when, "\n".join(lines)[:cap]
+        text = "\n".join(lines)
+        yield when, text if len(text) <= cap else text[:cap] + "\n(this outline stops here on purpose; the session went on)"
 
 
 def outlines(source: str, since: float):
@@ -208,7 +210,7 @@ def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> t
         nonlocal sheet, sheets
         if sheet:
             sheets += 1
-            (work / "digests" / f"{sheets:03}.md").write_text(sheet, encoding="utf-8")
+            (work / "digests" / f"{sheets:03}.md").write_text(sheet + "(end of this file: nothing is missing after this line)\n", encoding="utf-8")
             sheet = ""
 
     for group, when, text in outlines(source, since):
