@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 from aip import Client, Done
@@ -20,7 +23,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("AIP_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AIP_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.setenv("AIP_SERVER", "none")
-    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL"):
+    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL", "CAESAR_SELF", "CAESAR_EVOLVE"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "work").mkdir()
     monkeypatch.chdir(tmp_path / "work")
@@ -301,19 +304,114 @@ def test_the_guard_policy():
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     free = ["ls -la", "cat README.md | wc -l", "git log --oneline | head -3", "find . -name '*.py'", "grep -rn TODO src && echo done",
-            "git remote -v", "git branch -a", "git diff HEAD~1"]
+            "git remote -v", "git branch -a", "git diff HEAD~1",
+            "git status --short; ls -la src; grep -rIl -i draft src README.md 2>/dev/null | head -20", "ls nope 2>&1 | head -3", "ls > /dev/null"]
     asked = ["rm -rf build", "python x.py", "git push", "git commit -m x", "echo hi > f.txt", "cat .env", "ls $(pwd)", "find . -delete",
              "git branch -D main", "curl https://example.com", "FOO=1 ls", "cat ~/.ssh/id_rsa", "ls; rm x", "sleep 5 &", "cat ~/.config/caesar/config.toml",
-             "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env"]
+             "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env", "ls 2> errors.txt", "rm x 2>/dev/null"]
     assert [c for c in free if guard.shell_reason(c)] == []
+    assert guard.shell_reason("caesar --console") == "" and guard.shell_reason("caesar --console --yes") and guard.shell_reason("caesar --evolve")
     assert [c for c in asked if not guard.shell_reason(c)] == []
+    beyond = ["cat /etc/hosts", "ls ~", "grep -r key ~/dev", "cat ../other/notes.txt", "ls src/../../..", "find / -name notes", "head --lines=3 /etc/passwd"]
+    within = ["cat src/../README.md", "ls ./src", "ls > /dev/null", "grep -rn 'a/b' src"]
+    assert [c for c in beyond if "outside the working directory" not in guard.shell_reason(c)] == []
+    assert [c for c in within if guard.shell_reason(c)] == []
     assert guard.reason_of("read", {"path": "notes/a.txt"}) == "" and guard.reason_of("read", {"path": "config/.env.local"})
     assert guard.reason_of("write", {"path": ".git/hooks/pre-commit"}) and guard.reason_of("write", {"path": "src/a.py"}) == ""
     assert guard.reason_of("run", {"procedure": "billing_support"}) == "" and guard.reason_of("run", {"procedure": "./built/x"})
     assert guard.reason_of("publish", {"path": "x"}) and guard.reason_of("search", {"query": "x"}) == ""
 
 
+def test_its_own_procedure_is_changed_only_in_evolve_mode(tmp_path, monkeypatch):
+    own = tmp_path / "work" / "me"
+    own.mkdir()
+    monkeypatch.setenv("CAESAR_SELF", str(own))
+    shown, asked = [], []
+
+    def moves(task, trail, outcome):
+        return {"verb": "write", "args": {"path": "me/plan.md", "text": "new"}} if not outcome else finish(json.loads(outcome)["status"])
+
+    class Seeing(Model):
+        def __call__(self, messages):
+            shown.append(section(messages[1]["content"], "The catalog"))
+            return super().__call__(messages)
+
+    allow = lambda a: asked.append(a["reason"]) or True
+    assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s1").result["note"] == "refused"
+    assert not (own / "plan.md").exists() and "Evolve mode is off" in shown[0] and str(own) in shown[0]
+    monkeypatch.setenv("CAESAR_EVOLVE", "1")
+    assert Caesar(Seeing(moves), Limits(depth=0)).ask("change yourself", "s2").result["note"] == "refused"       # nobody said yes
+    assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s3").result["note"] == "written"
+    assert (own / "plan.md").read_text() == "new" and asked[-1] == "it changes caesar's own procedure" and "Evolve mode is ON" in shown[-1]
+
+
 def test_the_harness_stays_small():
     """The experiment's measure: what is left outside the procedure. Raise this only on purpose."""
     lines = [line for line in inspect.getsource(Harness).splitlines() if line.strip() and not line.strip().startswith(("#", '"""'))]
-    assert len(lines) <= 60, f"the harness is {len(lines)} lines"
+    assert len(lines) <= 66, f"the harness is {len(lines)} lines"      # 60 until background sub-agents (2026-12-08)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the sandbox is macOS's")
+def test_what_the_procedure_runs_is_sandboxed(tmp_path, monkeypatch):
+    """A command the person allowed still cannot write outside the working directory or read a
+    key store; inside the working directory it works as before."""
+    from caesar import sandbox
+
+    stray = Path.home() / f".caesar-sandbox-test-{os.getpid()}"
+    monkeypatch.setattr(sandbox, "UNREADABLE", [*sandbox.UNREADABLE, tmp_path / "keys"])
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "id").write_text("very-secret")
+    command = f"echo inside > made.txt && cat made.txt; touch {stray}; cat {tmp_path / 'keys' / 'id'}"
+
+    def moves(task, trail, outcome):
+        return {"verb": "shell", "args": {"command": command}} if not outcome else finish(outcome)
+
+    assert sandbox.install()
+    try:
+        note = json.loads(Caesar(Model(moves), Limits(depth=0), approve=lambda asked: True).ask("try the walls", "s1").result["note"])
+    finally:
+        sandbox.off()
+        existed = stray.exists()
+        stray.unlink(missing_ok=True)
+    assert "inside" in note["stdout"] and (tmp_path / "work" / "made.txt").read_text().strip() == "inside"
+    assert not existed and "very-secret" not in note["stdout"] and "not permitted" in note["stderr"] and "sandbox" in note
+
+
+def test_a_background_sub_task_is_not_waited_for_and_cannot_be_given_permission():
+    """`"background": true` starts the agent and goes on; its report is kept for a later message."""
+    import time as clock
+
+    release = threading.Event()
+
+    def moves(task, trail, outcome):
+        if task == "the slow part":
+            release.wait(10)
+            return finish("slow part done")
+        if not outcome:
+            return {"verb": "delegate", "subtasks": [{"task": "the slow part", "model": "", "background": True}]}
+        return finish(json.loads(outcome)["reports"][0]["report"])
+
+    caesar = Caesar(Model(moves), Limits())
+    note = caesar.ask("start it and carry on", "s1").result["note"]
+    assert "started in the background as s1.bg1" in note and caesar.background[0]["report"] is None
+    release.set()
+    until = clock.monotonic() + 10
+    while caesar.background[0]["report"] is None and clock.monotonic() < until:
+        clock.sleep(0.05)
+    assert caesar.background[0] == {"session": "s1.bg1", "task": "the slow part", "report": "slow part done"}
+
+    from caesar.cli import Asker
+    assert Asker(yes=True)({"verb": "shell", "args": {"command": "rm x"}, "session": "s1.bg1"}) is False
+
+
+def test_the_web_verbs_read_only_public_pages():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("act", PROCEDURE / "scripts" / "act.py")
+    act = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(act)
+    for url in ("http://localhost:7474/", "http://127.0.0.1:8000/catalog", "file:///etc/passwd", "ftp://example.com/x", "http://192.168.1.1/"):
+        assert act.fetch({"url": url})["status"] == "refused", url
+    title, text = act.text_of("<html><head><title>A &amp; B</title><style>p{}</style></head><body><script>steal()</script><h1>Hi</h1><p>one<br>two</p></body></html>")
+    assert title == "A & B" and "steal" not in text and text.splitlines() == ["Hi", "one", "two"]
+    assert act.web_search({"query": ""})["status"] == "refused"

@@ -52,6 +52,22 @@ def session_runs(client) -> str:
     return f"\n\nThis session's runs ({session}), newest first:\n" + "\n".join(lines)
 
 
+def yourself() -> str:
+    """Where the agent's own procedure is, and whether it may change it (`CAESAR_SELF`, `CAESAR_EVOLVE`)."""
+    folder = os.environ.get("CAESAR_SELF")
+    if not folder:
+        return ""
+    if os.environ.get("CAESAR_EVOLVE") == "1":
+        may = ("Evolve mode is ON: you may change these files with `write` (the person is asked each time), and publish the "
+               "folder as a new revision of `caesar` with `publish` and `revise: true`, which first compiles it and runs its tests.")
+    else:
+        may = ("Evolve mode is off: writes to this folder are refused. If the task is to change how you work, say what you "
+               "would change and ask the person to turn the mode on (`/evolve`, or `caesar --evolve`).")
+    console = ("\n\nWhen the person asks to see what you did, the runs, the history or the console: the `shell` command "
+               "`caesar --console` opens the console in their browser and prints its address. It is not asked about.")
+    return f"\n\nYou yourself are the procedure `caesar`, in the folder {folder}: procedure.aip, assets/plan.md (this page), references/verbs.md and scripts/. {may}{console}"
+
+
 def main() -> None:
     task = json.load(sys.stdin)["state"]["task"]
     from aip import Client
@@ -77,7 +93,7 @@ def main() -> None:
             if path.stem not in HIDDEN:
                 found.append(entry(path.stem, None, client.describe(path).data))
         header = "No server is configured, so the catalog is the procedures that ship with aip."
-    print(json.dumps({"catalog": header + "\n\n" + "\n".join(found) + session_runs(client)}))
+    print(json.dumps({"catalog": header + "\n\n" + "\n".join(found) + session_runs(client) + yourself()}))
 
 
 if __name__ == "__main__":

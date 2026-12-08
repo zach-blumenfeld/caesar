@@ -32,7 +32,7 @@ Procedure caesar
     "The procedure to run is already known: run it with `aip run` and answer its pauses."
   Requires python 3.10
   Avoid
-    "Changing the catalog: retiring, pinning, or publishing over a name that exists."
+    "Changing the catalog beyond the task: retiring, pinning, or revising a procedure the task is not about."
     "Inventing data to make a run succeed, or finishing with an answer the outcomes do not support."
 
 Start "The task, and what was said earlier in the session; outcome is empty to begin." {
@@ -63,7 +63,7 @@ Loop work Until done, At_Most 60, Else_Exit {
     Read task, earlier, catalog, trail, outcome, limits, models
     Prompt assets/plan.md
     Use references/verbs.md "The verbs, their arguments and what each answers with."
-    Produce verb: choice [search, runs, run, resume, publish, shell, read, write, delegate, finish] "The verb to use next."
+    Produce verb: choice [search, runs, run, resume, publish, shell, read, write, fetch, web_search, delegate, finish] "The verb to use next."
             args: object        "The verb's arguments, as the reference says; {} for delegate and finish."
             subtasks: list      "For delegate: the sub-tasks, each an object with task (a self-contained string) and model (a name from the models, or empty for your own); otherwise []."
             note: string        "When finishing: the result, or the question for the person; otherwise empty."
@@ -82,6 +82,8 @@ Loop work Until done, At_Most 60, Else_Exit {
     shell    -> guard
     read     -> guard
     write    -> guard
+    fetch    -> guard
+    web_search -> guard
     finish   -> Continue
   }
 

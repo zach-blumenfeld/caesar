@@ -75,7 +75,7 @@ TEMPLATE = '''\
 # name = "claude-haiku-5-5"
 # key_env = "ANTHROPIC_API_KEY"    # or key = "..."; neither for an endpoint that needs none
 # use = "Everyday planning and work."
-# timeout = 180                    # seconds one call may take; a slow or local model may need more
+# timeout = 180                    # seconds one call may take (builder: 600); a slow or local model may need more
 
 # [models.builder]                 # what a procedure is built on
 # uri = "https://api.anthropic.com/v1"
@@ -132,7 +132,8 @@ def load(path: Path | None = None) -> Config:
         if not isinstance(block, dict) or not block.get("uri") or not block.get("name"):
             raise ConfigError(f"{path}: [models.{name}] needs uri and name")
         config.models[name] = Model(name, str(block["uri"]), str(block["name"]), key_of(block, f"{path}: [models.{name}]"),
-                                    str(block.get("use") or USES.get(name) or ""), float(block.get("timeout") or 180))
+                                    str(block.get("use") or USES.get(name) or ""),
+                                    float(block.get("timeout") or (600 if name == BUILDER else 180)))   # writing a whole procedure is one long answer
     decision = data.get("decision")
     if isinstance(decision, dict):
         config.decision = (decision.get("url") or None, key_of(decision, f"{path}: [decision]"))
