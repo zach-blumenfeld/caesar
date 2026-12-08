@@ -513,7 +513,20 @@ DAWN = {}                            # `run`: what /dawn calls, set by `main` on
 def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = False, source: str = "", effort: str = "") -> int:
     """Ask what to read and for how long (unless told), then let caesar work alone: digests
     written by `dawn.prepare`, the shell verb off, `dawn.Approver` in the person's place."""
-    asked = not source or not effort
+    asked, home = not source or not effort, os.environ.get("AIP_SERVER")
+    if asked and sys.stdin.isatty() and not getattr(profile, "dawn", False):
+        say(ERR, ("\nDawn", f"bold {ACCENT}"), ("  where should the procedures it builds go?", "dim"))
+        if setup.pick(ask_terminal, tell, [(f"This profile ({profile.name})", "they join its catalog; its history stays"),
+                                           ("A new profile", "its own memory; dawn names it. This one is left as it is.")], 0) == 1:
+            try:
+                kind, given = setup.choose_memory(ask_terminal, tell)
+                profile = profiles.create("dawn-" + secrets.token_hex(2), "", kind, given, lambda t: say(ERR, ("  " + t, "dim")))
+                profiles.publish_caesar(profile, PROCEDURE)
+            except profiles.ProfileError as exc:
+                problem(str(exc), OUT)
+                return 1
+            os.environ["AIP_SERVER"] = profile.server    # for this dawn; put back after
+    say(ERR, ("dawn: ", f"bold {ACCENT}"), "on profile ", (profile.name, f"bold {ACCENT}"), (f"   {profile.memory}  {profile.server}", "dim"))
     if not source:
         say(ERR, ("\nDawn", f"bold {ACCENT}"), ("  caesar reads what you have done and builds procedures from it. Nobody has to watch.", "dim"))
         say(ERR, ("  No model sees a transcript: only short outlines with keys, addresses, emails and paths taken out,", "dim"))
@@ -560,6 +573,7 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
     finally:
         os.chdir(here)
         os.environ.pop("CAESAR_SHELL") if shell is None else os.environ.__setitem__("CAESAR_SHELL", shell)
+    switched = home is not None and os.environ.get("AIP_SERVER") != home
     note = next((((Client().run_record(row.run_id).result or {}).get("note") or "") for row in Client().runs(name=AGENT, session=session)), "")
     dawn.record(profile, {"when": time.strftime("%Y-%m-%dT%H:%M:%S"), "source": source, "effort": effort, "until": newest, "sessions": count,
                           "built": approver.published, "session": session})
@@ -569,7 +583,12 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
         say(OUT, "dawn named this profile ", (profile.name, f"bold {ACCENT}"), (f"  {about}", "dim"))
     elif about and not profile.about:
         profiles.rename(profile, profile.name, about)
-    say(OUT, (f"dawn published {len(approver.published)} procedure(s): " + (", ".join(approver.published) or "none"), "bold"), ("   their folders: " + str(work), "dim"))
+    say(OUT, (f"dawn published {len(approver.published)} procedure(s) to profile {profile.name}: " + (", ".join(approver.published) or "none"), "bold"),
+        ("   their folders: " + str(work), "dim"))
+    if switched:
+        os.environ["AIP_SERVER"] = home
+        say(OUT, ("you are still on the profile you started on. Run on the new one: ", "dim"), (f"caesar --profile {profile.name}", f"bold {ACCENT}"),
+            ("   make it the default: ", "dim"), (f"caesar --default {profile.name}", f"bold {ACCENT}"))
     return code
 
 
@@ -630,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--console", action="store_true", help="open the aip console on the profile in the browser: every run, step by step; and stop")
     parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex, caesar (this profile's own past runs) or a path; "
                         "EFFORT is taste, lunch, afternoon or overnight. With neither, it asks")
+    parser.add_argument("--default", metavar="NAME", help="make this profile the default, and stop")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
     parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
     parser.add_argument("--stop", action="store_true", help="stop the server (and container) caesar started for the profile, and stop")
@@ -653,6 +673,14 @@ def main(argv: list[str] | None = None) -> int:
     greeted = False
     try:
         config = load()
+        if args.default:
+            known, _ = profiles.read()
+            if args.default not in known:
+                problem(f"there is no profile {args.default}; there are: {', '.join(known) or 'none'}")
+                return 1
+            profiles.write(known, args.default)
+            say(OUT, "caesar: the default profile is now ", (args.default, f"bold {ACCENT}"))
+            return 0
         profile = profiles.choose(args.profile, config.server, config.console)
         if args.profiles:
             show_profiles(profile)

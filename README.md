@@ -58,7 +58,7 @@ The first time `caesar` is started at a terminal it asks three things and then o
    **profile**: a name, a line about it, and that memory.
 
 `caesar --setup` (or `/setup`) asks again and makes another profile; the last one made is the
-default. `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
+default (`caesar --default NAME` changes it). `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
 and `/console` opens the aip console on the one in use. Caesar starts a profile's server, and its
 container, when they are not running, and leaves them running; `caesar --stop` stops them.
 
@@ -72,7 +72,8 @@ not built.
 `/dawn` (or `caesar --dawn claude lunch`) has caesar read what the person has already done and
 build procedures from it, with nobody watching. It asks what to read (Claude Code sessions, Codex
 sessions, the profile's own past runs with caesar, a file or folder) and for how long (a ten-minute taste, lunch break, an afternoon, overnight), then works
-alone and reports. Run again, it reads only what is new since the last time. Started from the
+alone and reports. From the menu it first asks whether the procedures go to the profile in use
+or to a new one, and says which profile it is on before it starts. Run again, it reads only what is new since the last time. Started from the
 walk-through, it names the profile.
 
 What it may see and do is fixed in `src/caesar/dawn.py`, not left to the prompt:
