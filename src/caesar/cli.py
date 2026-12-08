@@ -21,6 +21,7 @@ from aip import AipError, Client, Done
 from aip.chat import ChatClient, ChatError
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.padding import Padding
 from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
@@ -500,7 +501,9 @@ def show_profiles(current: profiles.Profile | None) -> None:
         known = {current.name: current, **known}
     for p in known.values():
         say(OUT, ("> " if current and p.name == current.name else "  ", f"bold {ACCENT}"), (p.name, f"bold {ACCENT}"),
-            (" (default)" if p.name == default else "", "dim"), (f"  {p.memory}  {p.server}", "cyan"), (f"  {p.about}" if p.about else "", "dim"))
+            (" (default)" if p.name == default else "", "dim"), (f"  {p.memory}  {p.server}", "cyan"))
+        if p.about:
+            OUT.print(Padding(Text(p.about, style="dim"), (0, 0, 0, 4)))    # on its own lines, wrapped and indented, never cut
     if not known:
         say(OUT, "caesar: no profiles yet; /setup makes one")
     say(OUT, ("run on another: caesar --profile NAME    make one: /setup", "dim"))

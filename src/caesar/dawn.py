@@ -237,7 +237,7 @@ def brief(source: str, effort: str, count: int, sheets: int, earlier: list[str],
     kind = SOURCES[source][0] if source in SOURCES else "of this person's earlier sessions with you" if source == OWN else "files the person pointed at"
     before = (f"Earlier dawns on this profile built: {', '.join(earlier)}. Do not build those again; when the digests show one of them "
               "falling short, change it with `edit_procedure` and publish it with `revise: true`.\n\n") if earlier else ""
-    naming_line = (" It ends with one line exactly like\n   `PROFILE: name | one line about this person's work` where name is one lower-case word, "
+    naming_line = (" It ends with one line exactly like\n   `PROFILE: name | one line about this person's work` (one sentence, twenty words at most) where name is one lower-case word, "
                    "a name with some edge to it for an ape that does this work.\n   Both come from what the outlines show this person doing, "
                    "not from the procedures you happened to build, and neither names a person, company or product.") if naming else ""
     return f"""This is dawn. Nobody is watching and nobody will answer: do not finish with a question. You have about {minutes} minutes.
@@ -323,7 +323,7 @@ NAMED = re.compile(r"^PROFILE:\s*([a-z][a-z0-9-]{1,30})\s*\|\s*(.+)$", re.M)
 def named(note: str) -> tuple[str, str]:
     """The profile name and line the agent's note ends with, or ("", "")."""
     found = NAMED.findall(note or "")
-    return (found[-1][0], found[-1][1].strip()[:160]) if found else ("", "")
+    return (found[-1][0], " ".join(found[-1][1].split())) if found else ("", "")       # the whole line: a cut one reads as broken
 
 
 def record(profile: Profile, entry: dict | None = None) -> list[dict]:
