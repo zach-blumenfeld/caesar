@@ -109,7 +109,7 @@ The first time `caesar` is started at a terminal it asks three things and then o
 | `caesar --default NAME` | change the default |
 | `caesar --rename NEW` | rename the one in use |
 | `caesar --stop` | stop the server and container caesar started for it |
-| `caesar --backup [DIR]` | copy its procedures (as program folders) and runs (one Relate file) out to plain files |
+| `caesar --backup [DIR]`, `/backup` | copy its procedures (as program folders) and runs (one Relate file) out to plain files |
 | `caesar --restore DIR` | publish a backup's procedures to a profile; runs are not put back |
 
 Caesar starts a profile's server, and its container, when they are not running, and leaves them

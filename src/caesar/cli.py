@@ -269,7 +269,7 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     return 0 if isinstance(result, Done) else 1
 
 
-COMMANDS = ("/bg", "/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
+COMMANDS = ("/backup", "/bg", "/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
 
 
 def line_reader():
@@ -333,6 +333,7 @@ HELP = """\
 /profile  the profile you are on, and the others
 /setup    the walk-through again: models, memory, a new profile
 /bg       what caesar is doing in the background, and what has come back
+/backup   copy this profile's procedures and runs out to plain files (`/backup DIR` says where)
 /console  open the console in the browser: every run on this profile, step by step (or ask caesar to; outside: caesar --console)
 /evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
 /dawn     build procedures from your past work (Claude or Codex sessions, a folder), unattended; again later, it goes on from there
@@ -509,6 +510,19 @@ def show_profiles(current: profiles.Profile | None) -> None:
     say(OUT, ("run on another: caesar --profile NAME    make one: /setup", "dim"))
 
 
+def show_backup(profile: profiles.Profile, where: str = "") -> int:
+    """Copy the profile's procedures and runs out to plain files, and say where."""
+    try:
+        folder, written, runs = profiles.backup(profile, Path(where).expanduser() if where else None)
+    except (profiles.ProfileError, OSError) as exc:
+        problem(str(exc), OUT)
+        return 1
+    say(OUT, f"caesar: {len(written)} procedure(s) and ", "the runs" if runs else ("NOT the runs (the export failed)", "bold red"), " of profile ",
+        (profile.name, f"bold {ACCENT}"), " copied to ", (str(folder), "cyan"))
+    say(OUT, (f"  put the procedures back on a profile with: caesar --restore {folder}", "dim"))
+    return 0
+
+
 def show_console(profile: profiles.Profile) -> int:
     """Open the console on the profile's server in the browser, starting one when none is up."""
     try:
@@ -647,6 +661,11 @@ def command(text: str, models, session: str = "", console_url: str | None = None
         made = run_setup()
         if made:
             say(OUT, "start caesar again to run on ", (made.name, f"bold {ACCENT}"))
+    elif name == "/backup":
+        if profile is None or profile.name not in profiles.read()[0] and not profile.server:
+            problem("there is no profile to back up; /setup makes one", OUT)
+        else:
+            show_backup(profile, text.partition(" ")[2].strip())
     elif name == "/console":
         if profile is None:
             problem("there is no profile to open a console on; /setup makes one", OUT)
@@ -753,11 +772,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.console:
                 return show_console(profile)
             if args.backup is not None:
-                folder, written, runs = profiles.backup(profile, Path(args.backup).expanduser() if args.backup else None)
-                say(OUT, f"caesar: {len(written)} procedure(s) and ", "the runs" if runs else ("NOT the runs (the export failed)", "bold red"), " of profile ",
-                    (profile.name, f"bold {ACCENT}"), " copied to ", (str(folder), "cyan"))
-                say(OUT, (f"  put the procedures back on a profile with: caesar --restore {folder}", "dim"))
-                return 0
+                return show_backup(profile, args.backup)
             if args.restore:
                 for line in profiles.restore(profile, Path(args.restore).expanduser()):
                     say(OUT, "  " + line)
