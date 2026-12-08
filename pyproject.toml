@@ -2,6 +2,8 @@
 name = "caesar"
 version = "0.0.1"
 description = "An agent whose harness is one loop; the rest is an AIP procedure."
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

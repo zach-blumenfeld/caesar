@@ -298,3 +298,7 @@ procedure; `aip runs --session <session>` shows what an agent did, step by step.
   last outcome reaches `plan` whole through the run's state instead.
 - A sub-agent that ends with a question hands the question to its parent as its report.
 - `scripts/act.py` and `scripts/search.py` are adapted from aip's `assist` and will drift from it.
+
+## Licence
+
+Apache 2.0; see `LICENSE`.
