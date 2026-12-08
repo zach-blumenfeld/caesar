@@ -20,7 +20,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("AIP_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AIP_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.setenv("AIP_SERVER", "none")
-    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL", "CAESAR_SELF", "CAESAR_BUILD_MYSELF"):
+    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL", "CAESAR_SELF", "CAESAR_EVOLVE"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "work").mkdir()
     monkeypatch.chdir(tmp_path / "work")
@@ -314,7 +314,7 @@ def test_the_guard_policy():
     assert guard.reason_of("publish", {"path": "x"}) and guard.reason_of("search", {"query": "x"}) == ""
 
 
-def test_its_own_procedure_is_changed_only_in_build_myself_mode(tmp_path, monkeypatch):
+def test_its_own_procedure_is_changed_only_in_evolve_mode(tmp_path, monkeypatch):
     own = tmp_path / "work" / "me"
     own.mkdir()
     monkeypatch.setenv("CAESAR_SELF", str(own))
@@ -330,11 +330,11 @@ def test_its_own_procedure_is_changed_only_in_build_myself_mode(tmp_path, monkey
 
     allow = lambda a: asked.append(a["reason"]) or True
     assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s1").result["note"] == "refused"
-    assert not (own / "plan.md").exists() and "Build-myself mode is off" in shown[0] and str(own) in shown[0]
-    monkeypatch.setenv("CAESAR_BUILD_MYSELF", "1")
+    assert not (own / "plan.md").exists() and "Evolve mode is off" in shown[0] and str(own) in shown[0]
+    monkeypatch.setenv("CAESAR_EVOLVE", "1")
     assert Caesar(Seeing(moves), Limits(depth=0)).ask("change yourself", "s2").result["note"] == "refused"       # nobody said yes
     assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s3").result["note"] == "written"
-    assert (own / "plan.md").read_text() == "new" and asked[-1] == "it changes caesar's own procedure" and "Build-myself mode is ON" in shown[-1]
+    assert (own / "plan.md").read_text() == "new" and asked[-1] == "it changes caesar's own procedure" and "Evolve mode is ON" in shown[-1]
 
 
 def test_the_harness_stays_small():

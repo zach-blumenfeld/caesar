@@ -53,16 +53,16 @@ def session_runs(client) -> str:
 
 
 def yourself() -> str:
-    """Where the agent's own procedure is, and whether it may change it (`CAESAR_SELF`, `CAESAR_BUILD_MYSELF`)."""
+    """Where the agent's own procedure is, and whether it may change it (`CAESAR_SELF`, `CAESAR_EVOLVE`)."""
     folder = os.environ.get("CAESAR_SELF")
     if not folder:
         return ""
-    if os.environ.get("CAESAR_BUILD_MYSELF") == "1":
-        may = ("Build-myself mode is ON: you may change these files with `write` (the person is asked each time), and publish the "
+    if os.environ.get("CAESAR_EVOLVE") == "1":
+        may = ("Evolve mode is ON: you may change these files with `write` (the person is asked each time), and publish the "
                "folder as a new revision of `caesar` with `publish` and `revise: true`, which first compiles it and runs its tests.")
     else:
-        may = ("Build-myself mode is off: writes to this folder are refused. If the task is to change how you work, say what you "
-               "would change and ask the person to turn the mode on (`/build-myself`, or `caesar --build-myself`).")
+        may = ("Evolve mode is off: writes to this folder are refused. If the task is to change how you work, say what you "
+               "would change and ask the person to turn the mode on (`/evolve`, or `caesar --evolve`).")
     return f"\n\nYou yourself are the procedure `caesar`, in the folder {folder}: procedure.aip, assets/plan.md (this page), references/verbs.md and scripts/. {may}"
 
 

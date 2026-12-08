@@ -169,8 +169,8 @@ def publish(c: Any, args: dict) -> dict:
         return refused("no server is configured, so there is no catalog to publish to; run the folder by its path")
     draft, revise, own = bool(args.get("draft")), bool(args.get("revise")), own_folder()
     mine = own is not None and Path(path).resolve() == own
-    if mine and not BUILD_MYSELF:
-        return refused("this is your own procedure, and build-myself mode is off; ask the person to turn it on (`/build-myself`)")
+    if mine and not EVOLVE:
+        return refused("this is your own procedure, and evolve mode is off; ask the person to turn it on (`/evolve`)")
     if mine and not draft:
         failed = check_myself(own)
         if failed:
@@ -222,7 +222,7 @@ def inside(path: Any) -> Path | None:
     return target if target == root or root in target.parents else None
 
 
-BUILD_MYSELF = os.environ.get("CAESAR_BUILD_MYSELF") == "1"
+EVOLVE = os.environ.get("CAESAR_EVOLVE") == "1"
 
 
 def own_folder() -> Path | None:
@@ -260,9 +260,9 @@ def write(args: dict) -> dict:
     if not isinstance(args.get("text"), str):
         return refused("write needs text: the whole of the file, as a string")
     own = own_folder()
-    if own is not None and (target == own or own in target.parents) and not BUILD_MYSELF:
-        return refused("this file is part of your own procedure, and build-myself mode is off, so it is not changed. "
-                       "Say what you would change and ask the person to turn the mode on (`/build-myself`)")
+    if own is not None and (target == own or own in target.parents) and not EVOLVE:
+        return refused("this file is part of your own procedure, and evolve mode is off, so it is not changed. "
+                       "Say what you would change and ask the person to turn the mode on (`/evolve`)")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(args["text"], encoding="utf-8")
     return {"status": "written", "path": args["path"], "characters": len(args["text"])}

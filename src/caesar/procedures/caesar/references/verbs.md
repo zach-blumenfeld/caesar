@@ -69,7 +69,7 @@ catalog under its procedure's name. Answers `{"status": "published", "name", "re
 `{"path": "folder", "revise": true}` publishes the folder as that procedure's next revision, for
 when the task is to change it; `"draft": true` publishes a draft you run by its folder, leaving
 the catalog's alone. The person is asked before any publish. Publishing your own folder (the
-catalog section says where it is) needs build-myself mode, and first runs your tests: when they
+catalog section says where it is) needs evolve mode, and first runs your tests: when they
 fail it is refused with their output.
 
 ## shell

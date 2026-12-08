@@ -35,13 +35,38 @@ uv run caesar --session <the session it printed> "the reply to what it asked"
 uv run caesar                      # a prompt loop, one session
 ```
 
-In the prompt loop a line is a task or a reply, except `/help`, `/models` (what is configured),
-`/init` and `/exit` or `/quit`. On a terminal the output is coloured and an answer is
+In the prompt loop a line is a task or a reply, except the commands `/help` lists. A command is
+coloured as it is typed (red when there is none by that name), Tab completes it, and up and down
+recall earlier lines. On a terminal the output is coloured and an answer is
 rendered as Markdown with its code highlighted; piped, or with `NO_COLOR` set, it is plain text.
 
 The model is any endpoint that speaks OpenAI Chat Completions, which is what `aip config agent`
 (or `AIP_AGENT_MODEL_URI`, `AIP_AGENT_MODEL_NAME`, `AIP_AGENT_MODEL_KEY`) names: Anthropic,
 OpenAI, OpenRouter, or a local model, for example Ollama at `http://localhost:11434/v1`.
+
+## First run, and profiles
+
+The first time `caesar` is started at a terminal it asks three things and then opens the prompt:
+
+1. **Models.** A provider, its key, and which of its models is for building and evolving, for
+   everyday work, and for small jobs. The names are read from the endpoint's own list, so none is
+   written into caesar to go stale. An optional TypeSafe key is the decision model.
+2. **Memory.** Where the catalog and the run records live: a file on this machine, Neo4j in a
+   container caesar starts (the default; Docker or Podman), a Neo4j Aura database, or an AIP
+   server that already exists.
+3. **How to start.** Bare, with the stock catalog. (Dawn, which builds procedures from past
+   work, is not built yet.) The answer makes a **profile**: a name, a line about it, and that
+   memory.
+
+`caesar --setup` (or `/setup`) asks again and makes another profile; the last one made is the
+default. `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
+and `/console` opens the aip console on the one in use. Caesar starts a profile's server, and its
+container, when they are not running, and leaves them running; `caesar --stop` stops them.
+
+Profiles are in `~/.config/caesar/profiles.toml`, which caesar writes. What one needs on this
+machine (its server's configuration, log, and the file store) is under
+`~/.local/share/caesar/profiles/NAME/`. Moving a profile's memory from one kind to another is
+not built.
 
 ## Models
 
@@ -75,8 +100,8 @@ a sub-task it delegates names one, or none for its own. The plan prompt tells an
 the building of a procedure to a sub-agent on `builder` when there is one. `caesar --models`
 shows what is configured, and `caesar --model NAME` starts the first agent on another of them.
 
-An `[aip]` table in the same file says where runs are recorded (`server`) and where a console on
-that server is open (`console`), so neither has to be an environment variable.
+With no profile, an `[aip]` table in the same file (`server`, `console`) stands in as a profile
+called `default`.
 
 `caesar --history` lists the sessions and `caesar --history SESSION` (or `/history` in the prompt
 loop) shows what one did: each agent's task, every verb with what came of it, and how it ended.
@@ -100,10 +125,11 @@ that model is configured, and publishes it. `publish` with `revise: true` publis
 revision of a name the catalog has. The terminal says when a turn goes into building or
 publishing, and the spinner keeps saying so.
 
-Its own procedure folder is closed to it unless build-myself mode is on (`caesar --build-myself`,
-or `/build-myself` in the prompt loop). With it on, each write to that folder is asked about, and
+Its own procedure folder is closed to it unless evolve mode is on (`caesar --evolve`,
+or `/evolve` in the prompt loop). With it on, each write to that folder is asked about, and
 publishing the folder as a new revision of `caesar` first compiles it and runs `tests/`; a
-failure refuses the publish. A change takes effect on the next message.
+failure refuses the publish. A change takes effect on the next message. In evolve mode the terminal turns red, the ape
+stops smiling and the prompt reads `caesar/evolve>`.
 
 ## Sub-agents
 
@@ -132,6 +158,8 @@ another agent, just does the sub-task.
 src/caesar/agent.py                  the harness
 src/caesar/cli.py                    the terminal around it: flags, token counts, a session's earlier turns
 src/caesar/config.py                 the models by name, and the decision model
+src/caesar/profile.py                profiles: the memory each runs on, and starting it
+src/caesar/setup.py                  the first-run walk-through
 src/caesar/procedures/caesar/        the agent: procedure.aip, the plan prompt, the verbs, the scripts
 tests/test_agent.py                  the real procedure driven by a scripted model; no key, no network
 ```
@@ -141,7 +169,8 @@ procedure; `aip runs --session <session>` shows what an agent did, step by step.
 
 ## Known limits
 
-- It has not yet been run against a real model, only the scripted one in the tests.
+- Dawn (building procedures from past sessions) is not built; neither is moving a profile's
+  memory between kinds. The Aura and Podman paths are written but have not been run.
 - One model call per verb, with the whole plan prompt each time. Nothing is cached between calls
   beyond what the endpoint does on its own.
 - A script sees its run's record as of the run's last stop, so `recall` is one verb behind; the

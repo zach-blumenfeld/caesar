@@ -13,7 +13,7 @@ Asked first:
     write     a file that usually holds secrets, or anything under .git
     run       a procedure given as a folder (its scripts are code nobody has reviewed)
     publish   always: it changes the catalog
-    write     also any file of caesar's own procedure (and `act` refuses it unless build-myself mode is on)
+    write     also any file of caesar's own procedure (and `act` refuses it unless evolve mode is on)
 
 Never asked: search, runs, resume, a published procedure's run, and reads and writes of ordinary
 files under the working directory.

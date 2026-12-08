@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
 import os
 import secrets
@@ -22,8 +23,9 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
-from caesar import show
-from caesar.config import USES, ConfigError, config_path, export_decision, export_server, init, load
+from caesar import profile as profiles
+from caesar import setup, show
+from caesar.config import USES, ConfigError, config_path, export_decision, init, load
 
 
 def new_session() -> str:
@@ -89,7 +91,19 @@ def models_of(config, name: str | None) -> tuple[dict[str, Counted], dict[str, s
 
 
 OUT, ERR = Console(highlight=False), Console(stderr=True, highlight=False)   # colour only on a terminal, none under NO_COLOR
-ACCENT, TOP, BOTTOM = "#e0a84a", (242, 193, 78), (217, 98, 43)                # the prompt and commands; the ape, head to foot
+LOOKS = {False: ("#e0a84a", (242, 193, 78), (217, 98, 43)),       # the accent; the ape, head to foot
+         True: ("#d0342c", (214, 58, 44), (96, 14, 18))}           # evolve mode: blood red going dark
+ACCENT, TOP, BOTTOM = LOOKS[False]
+
+
+def evolving() -> bool:
+    return os.environ.get("CAESAR_EVOLVE") == "1"
+
+
+def look() -> None:
+    """Dress the terminal for the mode it is in."""
+    global ACCENT, TOP, BOTTOM
+    ACCENT, TOP, BOTTOM = LOOKS[evolving()]
 
 
 def say(console: Console, *parts) -> None:
@@ -240,30 +254,57 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     return 0 if isinstance(result, Done) else 1
 
 
-def line_editing():
-    """Up and down recall earlier lines, kept between sessions beside the configuration. Returns
-    the readline module, or None where there is none (the prompt then has no history)."""
-    try:
-        import atexit
-        import readline
-    except ImportError:
-        return None
-    kept = config_path().parent / "history"
-    try:
-        readline.read_history_file(kept)
-    except OSError:
-        pass
-    readline.set_history_length(2000)
+COMMANDS = ("/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
 
-    def keep() -> None:
-        try:
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            readline.write_history_file(kept)
-        except OSError:
-            pass
 
-    atexit.register(keep)
-    return readline
+def line_reader():
+    """What reads one line at the prompt. At a terminal: the prompt in the mode's colour, a
+    /command coloured as it is typed (red when there is no such command) and completed with Tab,
+    and up and down for earlier lines, kept between sessions beside the configuration. Piped, it
+    is plain `input`."""
+    words = lambda: "caesar/evolve> " if evolving() else "caesar> "       # the mode shows before the `>`
+    if not (sys.stdin.isatty() and OUT.is_terminal):
+        return lambda: input(words())
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.history import FileHistory
+    from prompt_toolkit.lexers import Lexer
+    from prompt_toolkit.output import ColorDepth
+    from prompt_toolkit.styles import Style
+
+    class Slash(Lexer):
+        def lex_document(self, document):
+            def line(number):
+                text = document.lines[number]
+                if number or not text.startswith("/"):
+                    return [("", text)]
+                name, gap, rest = text.partition(" ")
+                return [("class:command" if name in COMMANDS else "class:unknown", name), ("class:argument", gap + rest)]
+            return line
+
+    class Commands(Completer):
+        def get_completions(self, document, event):
+            typed = document.text_before_cursor
+            if typed.startswith("/") and " " not in typed:
+                for name in COMMANDS:
+                    if name.startswith(typed):
+                        yield Completion(name, start_position=-len(typed))
+
+    kept = config_path().parent / "prompts"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    old = kept.parent / "history"                        # what the earlier line editor kept: carry it over once
+    if not kept.exists() and old.is_file():
+        lines = [line.replace("\\040", " ") for line in old.read_text(errors="replace").splitlines() if line and not line.startswith("_HiStOrY")]
+        kept.write_text("".join(f"\n# carried over\n+{line}\n" for line in lines), encoding="utf-8")
+    session = PromptSession(history=FileHistory(str(kept)), lexer=Slash(), completer=Commands(), complete_while_typing=True,
+                            color_depth=ColorDepth.DEPTH_1_BIT if OUT.no_color else None)
+
+    def read() -> str:
+        style = Style.from_dict({"prompt": f"bold {ACCENT}", "command": f"bold {ACCENT}", "unknown": "bold #d0342c underline",
+                                 "argument": "#8a8a8a", "bottom-toolbar": "noreverse #8a8a8a"})
+        return session.prompt([("class:prompt", words())], style=style)
+
+    return read
 
 
 HELP = """\
@@ -272,12 +313,16 @@ HELP = """\
 /session  this session's name, and how to come back to it
 /history  what this session did: every verb and what came of it, sub-agents included
           `/history all` lists the sessions; `/history SESSION` shows another one
-/init     write a starting configuration file, if there is none
-/build-myself   turn build-myself mode on or off: on, caesar may change and republish its own procedure, asking each time
-/exit     leave (also /quit, or Ctrl-D)
+/profile  the profile you are on, and the others
+/setup    the walk-through again: models, memory, a new profile
+/console  open the console on this profile: every run, step by step, in the browser
+/evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
+/dawn     (not built yet) build procedures from your past work, unattended
+/init     write a commented configuration file to edit by hand, if there is none
+/exit     leave (also /quit, or Ctrl-D); Ctrl-C drops the line being typed, or stops a task
 Any other line is a task, or the reply to what caesar last asked.
 Before it changes anything, runs unreviewed code or reads a file of secrets, caesar asks: y, n, or a for all.
-Models are configured in ~/.config/caesar/config.toml (/init writes one to edit), or with `aip config agent`.
+Models are in ~/.config/caesar/config.toml (/setup writes it); profiles in profiles.toml beside it.
 Flags, given when starting: `caesar --help`."""
 
 
@@ -310,14 +355,44 @@ MASCOT = r'''
 '''
 
 
+MASCOT_EVOLVE = r'''
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡀⣠⣤⣤⣄⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⣿⣿⣯⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡴⠋⣽⠀⠀⢀⣤
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠶⣤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡃⠀⢧⣀⣀⡼⠙⡇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⣿⣿⣿⣿⣿⡟⠉⠀⣀⠀⠉⠉⠁⠀⠀⠀⣈⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢧⡀⠀⠈⠉⠀⣰⠇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⠁⠀⠀⠀⣉⣑⠒⠀⠒⣊⣉⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⡶⠛⠁
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⠏⣠⣈⠹⣿⣿⣆⠀⠀⠀⠉⠉⠀⠀⠀⠉⠉⠐⣿⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⠁⠀⢸⡇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢿⡀⠰⣿⣾⣿⣿⣿⠀⠀⠀⠀⠀⠉⠀⠉⠀⠀⠀⠘⢻⣦⠀⠀⠀⠀⠀⠀⣠⠞⠛⠛⠳⢾⣅
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢳⣤⣨⣿⣿⣿⣿⣿⡟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣻⣇⠀⠀⠀⠀⠀⣻⠶⠶⢦⣄⠀⠈⠻⣆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⣿⣿⣿⣿⣿⣿⣿⡇⠀⠒⠉⠉⠉⠉⠉⠉⠒⠀⠀⢸⣿⠀⠀⠀⠀⢸⣧⣄⣀⡀⠀⠀⠀⠀⣿⡆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣴⣿⣿⣿⣿⡿⣿⣿⣿⣿⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣾⡇⠀⠀⠀⠀⢸⣀⣀⠀⠈⠀⠀⠀⢰⣿⣇
+⠀⠀⠀⠀⠀⠀⠀⣀⣤⣴⣾⣿⣿⣿⣿⣿⣿⣿⣮⣻⣿⣿⣿⣷⣤⣀⡀⠀⠀⢀⣀⣴⣿⣿⣿⣿⣿⣷⣦⣼⣁⠈⠉⠁⠀⠀⠀⣾⣿⣿
+⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠛⠿⣿⣿⣿⣿⣏⠛⢷⡀⠀⠀⣼⣿⣿⣿⣦⡀
+⠀⠀⠀⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧⠀⠀⠀⠀⠀⠀⠉⠉⠙⠛⠿⣿⣿⠟⠁⠀⠀⠀⠀⠀⠙⢿⣿⣿⣿⣮⡻⣶⣾⣿⣿⣿⣿⣿⣿⣆
+⠀⠀⠀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠹⣆⠀⠀⠀⠀⠀⠀⠀⠈⢿⣿⣿⣿⡇⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧
+⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢹⡆⠀⠀⠀⠀⠀⠀⠀⢸⣿⣿⣿⢹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧
+⠀⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⠀⠀⠀⠀⠀⣼⣿⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡆
+⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⢻⣿⣿⣶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣼⣷⣄⣀⡀⠀⣀⣠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠇
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⣡⣿⣿⣿⣿⣿⣿⣿⣷⣶⣶⡶⠶⠛⠛⠉⠉⣿⠉⠉⠛⠻⣿⣿⡿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣍⠁⠸⣿⣿⣿⣿⣿⣿⣿⣿⣏⠁⠀⠀⠀⠀⠀⠀⠀⡟⠀⠀⠀⢰⣿⣿⠃⠈⠻⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠈⠻⣿⣿⣿⣿⣿⣿⣿⣷⡄⠀⠀⣀⡠⣤⣼⡧⠤⠀⢠⣿⡿⠃⠀⠀⠀⠀⠈⠛⠻⠿⢿⣿⣿⣿⣿⠿⠉
+⠀⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣀⣸⣿⣿⣿⣿⣿⣿⣿⡀⠀⠀⠀⠀⠀⣼⠀⠀⠀⣸⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠁
+⠀⠀⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠏⠁⠀⠉⠙⢿⣿⣿⣿⣷⣄⣀⠀⠀⢠⣟⣀⣀⣴⣿⣿⠁
+⠀⠀⠀⠀⠈⠙⠿⢿⣿⣿⣿⣿⣿⣿⡏⠀⠀⡀⠈⠲⣄⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇
+⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠛⠛⠿⠿⢄⣀⣀⣈⣳⣄⣽⣿⣿⣿⣿⣿⣿⣿⡿⠿⠿⠿⠛⠛⠋
+'''
+
+
 def greet() -> None:
     """What the prompt loop opens with: on a terminal the ape, shaded head to foot; one line otherwise."""
     if not ERR.is_terminal:
         print("caesar: a task, or /help", file=sys.stderr)
         return
-    rows = MASCOT.strip("\n").splitlines()
+    rows = (MASCOT_EVOLVE if evolving() else MASCOT).strip("\n").splitlines()
     width = max(map(len, rows)) + 4
-    labels = {11: ("caesar", "bold"), 12: ("a task, or /help", "dim")}
+    labels = ({11: ("CAESAR IS EVOLVING", f"bold {ACCENT}"), 12: ("it may rewrite itself. it asks first.", "dim"), 13: ("/evolve again to stand down", "dim")}
+              if evolving() else {11: ("caesar", "bold"), 12: ("a task, or /help", "dim")})
     for i, row in enumerate(rows):
         shade = "#%02x%02x%02x" % tuple(round(a + (b - a) * i / (len(rows) - 1)) for a, b in zip(TOP, BOTTOM))
         say(ERR, (row.ljust(width), shade), labels.get(i, ""))
@@ -382,7 +457,39 @@ def write_config() -> None:
         say(OUT, "caesar: ", (str(path), "cyan"), " is already there; it was left as it is")
 
 
-def command(text: str, models, session: str = "", console_url: str | None = None) -> bool:
+def ask_terminal(prompt: str, secret: bool = False) -> str:
+    typed = getpass.getpass(prompt) if secret else input(prompt)
+    if not secret:
+        forget_last_line(typed.strip())
+    return typed
+
+
+def tell(text: str, style: str = "") -> None:
+    say(ERR, (text, style.replace("accent", ACCENT)))
+
+
+def run_setup() -> profiles.Profile | None:
+    """The walk-through at the terminal; None when the person left it."""
+    try:
+        return setup.walk(ask_terminal, tell, PROCEDURE)
+    except (EOFError, KeyboardInterrupt):
+        say(ERR, ("\nleft the walk-through; `caesar --setup` comes back to it", "dim"))
+        return None
+
+
+def show_profiles(current: profiles.Profile | None) -> None:
+    known, default = profiles.read()
+    if current and current.name not in known:
+        known = {current.name: current, **known}
+    for p in known.values():
+        say(OUT, ("> " if current and p.name == current.name else "  ", f"bold {ACCENT}"), (p.name, f"bold {ACCENT}"),
+            (" (default)" if p.name == default else "", "dim"), (f"  {p.memory}  {p.server}", "cyan"), (f"  {p.about}" if p.about else "", "dim"))
+    if not known:
+        say(OUT, "caesar: no profiles yet; /setup makes one")
+    say(OUT, ("run on another: caesar --profile NAME    make one: /setup", "dim"))
+
+
+def command(text: str, models, session: str = "", console_url: str | None = None, profile: profiles.Profile | None = None) -> bool:
     """Carry out one slash command of the prompt loop; False when it is to leave."""
     name = text.split()[0]
     if name in ("/exit", "/quit"):
@@ -393,12 +500,30 @@ def command(text: str, models, session: str = "", console_url: str | None = None
         models()
     elif name == "/init":
         write_config()
-    elif name == "/build-myself":
-        on = os.environ.get("CAESAR_BUILD_MYSELF") != "1"
-        os.environ["CAESAR_BUILD_MYSELF"] = "1" if on else "0"
-        say(OUT, "build-myself mode is ", ("on", "bold green") if on else ("off", "bold"),
-            (": caesar may change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass" if on
-             else ": writes to caesar's own procedure are refused", "dim"))
+    elif name == "/evolve":
+        os.environ["CAESAR_EVOLVE"] = "0" if evolving() else "1"
+        look()
+        if evolving():
+            greet()
+        else:
+            say(OUT, "evolve mode is ", ("off", "bold"), (": caesar's own procedure is closed to it again", "dim"))
+    elif name == "/profile":
+        show_profiles(profile)
+    elif name == "/setup":
+        made = run_setup()
+        if made:
+            say(OUT, "start caesar again to run on ", (made.name, f"bold {ACCENT}"))
+    elif name == "/console":
+        if profile is None:
+            problem("there is no profile to open a console on; /setup makes one", OUT)
+        else:
+            try:
+                say(OUT, "console: ", (profiles.open_console(profile, lambda t: say(ERR, (t, "dim"))), "cyan"))
+            except profiles.ProfileError as exc:
+                problem(str(exc), OUT)
+    elif name == "/dawn":
+        say(OUT, ("dawn is not built yet. ", "bold"), ("It will read what you have done (Claude or Codex sessions, a folder), build and test "
+            "procedures from it unattended, and publish them to this profile; run again, it picks up where it stopped.", "dim"))
     elif name == "/session":
         say(OUT, "session ", (session, f"bold {ACCENT}"), (f"   come back to it with: caesar --session {session}", "dim"))
     elif name == "/history":
@@ -418,9 +543,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", help="the first agent's model: a name from the configuration, or a model id to ask `general` for")
     parser.add_argument("--models", action="store_true", help="show the configured models and the decision model, and stop")
     parser.add_argument("--history", nargs="?", const="all", metavar="SESSION", help="show what a session did, sub-agents included, and stop; with no session, list the sessions")
-    parser.add_argument("--init", action="store_true", help="write a starting configuration file, if there is none, and stop")
+    parser.add_argument("--profile", metavar="NAME", help="the profile to run on (default: the default profile, or CAESAR_PROFILE)")
+    parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
+    parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
+    parser.add_argument("--stop", action="store_true", help="stop the server (and container) caesar started for the profile, and stop")
+    parser.add_argument("--init", action="store_true", help="write a commented configuration file to edit by hand, if there is none, and stop")
     parser.add_argument("--yes", action="store_true", help="carry out every action without asking; by default a command that does more than read, a file of secrets, unreviewed code and a publish are asked about first")
-    parser.add_argument("--build-myself", action="store_true", help="let caesar change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass first")
+    parser.add_argument("--evolve", action="store_true", help="let caesar change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass first")
     parser.add_argument("--no-shell", action="store_true", help="refuse the shell verb; the agent keeps the catalog, read and write")
     parser.add_argument("--workdir", help="where commands run and files are read and written (default the current directory)")
     parser.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
@@ -429,18 +558,43 @@ def main(argv: list[str] | None = None) -> int:
         write_config()
         return 0
     os.environ["CAESAR_SELF"] = str(PROCEDURE)           # the procedure's scripts read these
-    os.environ["CAESAR_BUILD_MYSELF"] = "1" if args.build_myself else "0"
+    os.environ["CAESAR_EVOLVE"] = "1" if args.evolve else "0"
+    look()
     if args.no_shell:
         os.environ["CAESAR_SHELL"] = "0"                 # the procedure's scripts read it
+    interactive = sys.stdin.isatty() and ERR.is_terminal
+    greeted = False
     try:
         config = load()
+        profile = profiles.choose(args.profile, config.server, config.console)
+        if args.profiles:
+            show_profiles(profile)
+            return 0
+        if args.stop:
+            stopped = profiles.stop(profile) if profile and profile.managed else []
+            say(OUT, "caesar: stopped " + ", ".join(stopped) if stopped else "caesar: nothing of caesar's was running for this profile")
+            return 0
+        if args.setup or (profile is None and not args.task and interactive and not args.history and not args.models):
+            if not interactive:
+                problem("the walk-through needs a terminal")
+                return 1
+            greet()
+            greeted = True
+            profile = run_setup() or profile
+            if args.setup and not args.task:
+                return 0
+            config = load()
+        if profile is not None:
+            profiles.ensure(profile, lambda t: say(ERR, (t, "dim")))
+            if args.profile or not os.environ.get("AIP_SERVER"):
+                os.environ["AIP_SERVER"] = profile.server    # aip, and the scripts a run starts, record here
+            config.console = profile.console or None
         export_decision(config)
-        export_server(config)
         if args.history:
             show_history(args.history, config.console)
             return 0
         chats, uses, ids = models_of(config, args.model)
-    except (AipError, ConfigError) as exc:
+    except (AipError, ConfigError, profiles.ProfileError) as exc:
         problem(str(exc))
         return 1
     first = args.model if args.model in chats else GENERAL
@@ -456,21 +610,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.task:
         return turn(caesar, first, " ".join(args.task), session, args.quiet, config.console)
     if not args.quiet:
-        greet()
-        say(ERR, ("session ", "dim"), (session, ACCENT), ("  (carried on)" if args.session else "  (new)", "dim"),
-            ("   build-myself mode is on", "bold green") if args.build_myself else "")
-    editing = line_editing()
-    mark = ("\001", "\002") if editing else ("", "")      # readline must be told which of the prompt takes no room
-    plain = not OUT.is_terminal or OUT.no_color or getattr(editing, "backend", "") == "editline"   # editline puts the colour in the wrong place
-    prompt = "caesar> " if plain else f"{mark[0]}\033[1;38;2;224;168;74m{mark[1]}caesar>{mark[0]}\033[0m{mark[1]} "
+        if not greeted:
+            greet()
+        say(ERR, ("profile ", "dim"), (profile.name if profile else "none", ACCENT), ("   session ", "dim"), (session, ACCENT),
+            ("  (carried on)" if args.session else "  (new)", "dim"))
+    read = line_reader()
     while True:                                          # a prompt loop: one session, each line a task, a reply or a /command
         try:
-            text = input(prompt).strip()
-        except (EOFError, KeyboardInterrupt):
+            text = read().strip()
+        except KeyboardInterrupt:                        # Ctrl-C drops the line being typed; Ctrl-D leaves
+            continue
+        except EOFError:
             print()
             return 0
         if text.startswith("/"):
-            if not command(text, lambda: show_models(chats, uses, ids, first, config), session, config.console):
+            if not command(text, lambda: show_models(chats, uses, ids, first, config), session, config.console, profile):
                 return 0
         elif text in ("exit", "quit"):
             say(OUT, "caesar: ", (f"/{text}", f"bold {ACCENT}"), " leaves")
