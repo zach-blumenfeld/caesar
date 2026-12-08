@@ -65,8 +65,12 @@ With no `answers`, retries the step a failed run stopped at, when its error is `
 
 Publishes a procedure folder under the working directory (one `build_procedure` wrote) to the
 catalog under its procedure's name. Answers `{"status": "published", "name", "revision",
-"run_it_as"}`. A name the catalog already has is refused: publish a draft and run it by its
-folder, or rename it.
+"run_it_as"}`. A name the catalog already has is refused unless you say which you mean:
+`{"path": "folder", "revise": true}` publishes the folder as that procedure's next revision, for
+when the task is to change it; `"draft": true` publishes a draft you run by its folder, leaving
+the catalog's alone. The person is asked before any publish. Publishing your own folder (the
+catalog section says where it is) needs build-myself mode, and first runs your tests: when they
+fail it is refused with their output.
 
 ## shell
 

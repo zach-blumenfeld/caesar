@@ -87,6 +87,24 @@ model, sub-agents included, to look at in the console without a key.
 The agent runs shell commands in the working directory without asking. `--no-shell` turns that
 verb off; `read` and `write` only ever take a path under the working directory.
 
+## Permission, and building itself
+
+Before a verb is carried out, the procedure's `guard` step (`scripts/guard.py`, the whole policy)
+says whether the person has to allow it: a shell command that does more than read, a file that
+usually holds secrets, a procedure run from a folder, every publish. The run then pauses at
+`approve`, and the harness answers that pause by asking at the terminal (`y`, `n`, or `a` for
+all until caesar exits). With nobody to ask the answer is no; `--yes` skips the asking.
+
+Caesar builds a procedure with the catalog's `build_procedure`, on a sub-agent on `builder` when
+that model is configured, and publishes it. `publish` with `revise: true` publishes the next
+revision of a name the catalog has. The terminal says when a turn goes into building or
+publishing, and the spinner keeps saying so.
+
+Its own procedure folder is closed to it unless build-myself mode is on (`caesar --build-myself`,
+or `/build-myself` in the prompt loop). With it on, each write to that folder is asked about, and
+publishing the folder as a new revision of `caesar` first compiles it and runs `tests/`; a
+failure refuses the publish. A change takes effect on the next message.
+
 ## Sub-agents
 
 `plan` says `delegate` with a list of sub-tasks. The procedure pauses at its `subagent` step with

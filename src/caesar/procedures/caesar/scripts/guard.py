@@ -13,6 +13,7 @@ Asked first:
     write     a file that usually holds secrets, or anything under .git
     run       a procedure given as a folder (its scripts are code nobody has reviewed)
     publish   always: it changes the catalog
+    write     also any file of caesar's own procedure (and `act` refuses it unless build-myself mode is on)
 
 Never asked: search, runs, resume, a published procedure's run, and reads and writes of ordinary
 files under the working directory.
@@ -27,9 +28,11 @@ stdin `{"state": {"verb": ..., "args": {...}}}`; stdout `{"ask": true|false, "re
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
+from pathlib import Path
 
 READ_ONLY = {"ls", "pwd", "cat", "head", "tail", "wc", "echo", "printf", "grep", "egrep", "fgrep", "rg", "find", "stat", "file",
              "du", "df", "tree", "sort", "uniq", "cut", "tr", "date", "which", "basename", "dirname", "realpath", "diff", "cmp",
@@ -39,6 +42,7 @@ FIND_ACTS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprin
 SECRET = re.compile(r"""(^|[\s/'"=])\.env(\.[\w.-]+)?($|[\s'"])|\.pem\b|\.key\b|\.p12\b|\.pfx\b|\bid_(rsa|dsa|ecdsa|ed25519)\b|\.netrc\b|\.npmrc\b|\.pypirc\b
                         |credentials|\.ssh\b|\.aws\b|\.gnupg\b|\.kube\b|keychain|\.config/(caesar|aip|gh)\b|neo4j\.env|server\.toml|secrets?\.(json|ya?ml|toml|txt)""", re.I | re.X)
 PARTS = re.compile(r"\|\||&&|[;|\n]")
+QUIET = re.compile(r"\s*(\d?>\s*/dev/null|2>&1)")        # throwing output away, or folding stderr into stdout, changes nothing
 
 
 def secret(text: str) -> bool:
@@ -49,6 +53,7 @@ def shell_reason(command: str) -> str:
     """Why a command is asked about, or "" when every part of it only reads."""
     if secret(command):
         return "it names a file that usually holds secrets, and what it prints goes to the model and into the run record"
+    command = QUIET.sub("", command)
     if any(mark in command for mark in (">", "`", "$(", "<(")) or re.search(r"(^|[^&])&($|[^&])", command):
         return "it redirects output, substitutes a command or runs in the background"
     for part in PARTS.split(command):
@@ -80,6 +85,11 @@ def shell_reason(command: str) -> str:
 def reason_of(verb: str, args: dict) -> str:
     if verb == "shell":
         return shell_reason(str(args.get("command") or ""))
+    own = os.environ.get("CAESAR_SELF")
+    if verb in ("write", "publish") and own:
+        target, mine = (Path.cwd() / str(args.get("path") or ".")).resolve(), Path(own).resolve()
+        if target == mine or mine in target.parents:
+            return "it changes caesar's own procedure" if verb == "write" else "it publishes a new revision of caesar itself"
     if verb in ("read", "write"):
         path = str(args.get("path") or "")
         if secret(" " + path + " "):
@@ -91,7 +101,7 @@ def reason_of(verb: str, args: dict) -> str:
         name = str(args.get("procedure") or "")
         return "it runs a procedure from a folder, whose scripts nobody has reviewed" if ("/" in name or name.startswith(".")) else ""
     if verb == "publish":
-        return "it changes the catalog"
+        return "it publishes a new revision over a procedure the catalog already has" if args.get("revise") else "it changes the catalog"
     return ""
 
 

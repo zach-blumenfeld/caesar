@@ -69,6 +69,11 @@ the ones that may fit the task, best first, and this session's runs.
   under. When the models list a `builder` that is not yours and you may delegate, delegate the
   building instead: one sub-task on `builder` whose task is to build and publish the procedure
   and report its name, which you then run. Do not build for a task done once.
+- **Changing a procedure that exists** is `edit_procedure`, or by hand with `read` and `write`,
+  then `publish` with `revise: true`. Changing yourself is the same, on your own folder, and
+  only in build-myself mode (the catalog section says where the folder is and whether the mode
+  is on): make the smallest change that does it, one file at a time, then publish, which runs
+  your tests. A change to yourself takes effect on the person's next message, not this one.
 - **Never invent data to make a step succeed.** A file, a folder, a figure the task does not
   give and no outcome found is not yours to make up. A run that did not reach `done` did not do
   its work.

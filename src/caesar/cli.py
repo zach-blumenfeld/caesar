@@ -12,6 +12,7 @@ import os
 import secrets
 import sys
 import threading
+from pathlib import Path
 import time
 
 from aip import AipError, Client, Done
@@ -20,9 +21,9 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.text import Text
 
-from caesar.agent import AGENT, GENERAL, Caesar, Limits
+from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
 from caesar import show
-from caesar.config import USES, ConfigError, export_decision, export_server, init, load
+from caesar.config import USES, ConfigError, config_path, export_decision, export_server, init, load
 
 
 def new_session() -> str:
@@ -102,6 +103,8 @@ def problem(message: str, console: Console = ERR) -> None:
 
 def progress(event: dict) -> None:
     indent = "  " * event["depth"]
+    if event["event"] == "agent" and event["depth"] and event["model"] == "builder":
+        phase("building, on a sub-agent", event["task"])
     if event["event"] == "agent" and event["depth"]:
         say(ERR, indent, ("sub-agent ", "cyan"), (event["session"], "dim"), " on ", (str(event["model"]), "magenta"),
             ": " + " ".join(event["task"].split())[:100])
@@ -110,6 +113,29 @@ def progress(event: dict) -> None:
 
 
 SHOWN = {"shell": "command", "read": "path", "write": "path", "run": "procedure", "search": "query", "resume": "run_id", "publish": "path"}
+
+
+PHASE = {"text": ""}                 # what the turn is in the middle of, for the spinner: building, publishing
+BUILDERS = ("build_procedure", "make_procedure", "edit_procedure")
+
+
+def phase(text: str, detail: str = "") -> None:
+    """Say once that the turn has gone into building (or publishing), and keep it in the spinner."""
+    if PHASE["text"] != text:
+        PHASE["text"] = text
+        say(ERR, ("  * ", f"bold {ACCENT}"), (text, "bold"), (("  " + show.one_line(detail, 90)) if detail else "", "dim"))
+
+
+def building(verb: str, args: dict) -> None:
+    mine = str(PROCEDURE)
+    path = str((Path.cwd() / str(args.get("path") or ".")).resolve()) if verb in ("write", "publish") else ""
+    if verb == "run" and str(args.get("procedure") or "").split("@")[0] in BUILDERS:
+        given = args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
+        phase("building a procedure", str(given.get("brief") or given.get("instruction") or given.get("description") or args.get("procedure")))
+    elif verb == "write" and path.startswith(mine):
+        phase("rebuilding caesar itself", str(args.get("path")))
+    elif verb == "publish":
+        phase("publishing caesar itself" if path == mine else "publishing a procedure", str(args.get("path")))
 
 
 def activity(name: str, reply) -> None:
@@ -123,8 +149,16 @@ def activity(name: str, reply) -> None:
     if not isinstance(verb, str) or verb == "finish":
         return
     args = answer.get("args") if isinstance(answer.get("args"), dict) else {}
+    building(verb, args)
     detail = f"{len(answer.get('subtasks') or [])} sub-tasks" if verb == "delegate" else str(args.get(SHOWN.get(verb, "")) or "")
     say(ERR, ("  > ", "dim"), (verb, f"bold {ACCENT}"), " " + " ".join(detail.split())[:100], (f"  [{name}]", "dim"))
+
+
+def forget_last_line(typed: str) -> None:
+    """Keep an answer to a question out of the prompt's history."""
+    readline = sys.modules.get("readline")
+    if readline and typed and readline.get_current_history_length():
+        readline.remove_history_item(readline.get_current_history_length() - 1)
 
 
 class Asker:
@@ -155,6 +189,7 @@ class Asker:
                 ERR.print(Text(what, style="bold"), soft_wrap=True)
                 say(ERR, ("  asked because " + str(asked.get("reason") or "of what it does"), "dim"))
                 answer = input("  allow? [y]es  [n]o  [a]ll until caesar exits: ").strip().lower()
+                forget_last_line(answer)
             except (EOFError, KeyboardInterrupt):
                 answer = "n"
             finally:
@@ -167,7 +202,7 @@ class Asker:
 def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = False, console_url: str | None = None) -> int:
     """One task or one reply: print the note, and on stderr what it took. On a terminal the note
     is rendered as Markdown, its code highlighted; piped, it is the note's own text."""
-    began = time.monotonic()
+    began, PHASE["text"] = time.monotonic(), ""
     working = ERR.status("working, Ctrl-C stops", spinner="dots") if ERR.is_terminal and not quiet else contextlib.nullcontext()
     if isinstance(caesar.approve, Asker):
         caesar.approve.spinner = working if ERR.is_terminal and not quiet else None
@@ -177,7 +212,8 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
         while not over.wait(1.0):
             now = time.monotonic()
             calls = [f"{name} {now - min(chat.waiting.values()):.0f}s" for name, chat in caesar.models.items() if getattr(chat, "waiting", None)]
-            working.update(("waiting on " + ", ".join(calls) if calls else "working") + f"  ({now - began:.0f}s, Ctrl-C stops)")
+            doing = (PHASE["text"] + ": " if PHASE["text"] else "") + ("waiting on " + ", ".join(calls) if calls else "working")
+            working.update(doing + f"  ({now - began:.0f}s, Ctrl-C stops)")
 
     if ERR.is_terminal and not quiet:
         threading.Thread(target=tick, daemon=True).start()
@@ -204,6 +240,32 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     return 0 if isinstance(result, Done) else 1
 
 
+def line_editing():
+    """Up and down recall earlier lines, kept between sessions beside the configuration. Returns
+    the readline module, or None where there is none (the prompt then has no history)."""
+    try:
+        import atexit
+        import readline
+    except ImportError:
+        return None
+    kept = config_path().parent / "history"
+    try:
+        readline.read_history_file(kept)
+    except OSError:
+        pass
+    readline.set_history_length(2000)
+
+    def keep() -> None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            readline.write_history_file(kept)
+        except OSError:
+            pass
+
+    atexit.register(keep)
+    return readline
+
+
 HELP = """\
 /help     this list
 /models   the configured models and the decision model
@@ -211,6 +273,7 @@ HELP = """\
 /history  what this session did: every verb and what came of it, sub-agents included
           `/history all` lists the sessions; `/history SESSION` shows another one
 /init     write a starting configuration file, if there is none
+/build-myself   turn build-myself mode on or off: on, caesar may change and republish its own procedure, asking each time
 /exit     leave (also /quit, or Ctrl-D)
 Any other line is a task, or the reply to what caesar last asked.
 Before it changes anything, runs unreviewed code or reads a file of secrets, caesar asks: y, n, or a for all.
@@ -219,21 +282,31 @@ Flags, given when starting: `caesar --help`."""
 
 
 MASCOT = r'''
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⣷⣿⣿⣷⣤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⣿⣿⣿⣿⣿⣿⡿⠦⣄⠀⠀⠀⠀⠀⠀⡎⢨⡀⡔⡆
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⣿⣿⣿⠃⢠⠤⠌⠠⠒⠈⡆⠀⠀⠀⠀⠀⢳⠀⢀⠴⠃
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⡞⢩⣙⣿⣄⠁⠰⠦⢀⠘⡑⣧⠀⠀⠀⠀⢀⣸⣀⡎
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠱⣌⣿⣿⣿⡏⣀⠀⠈⠁⠀⠈⣧⠀⠀⠀⡮⠤⠄⠙⢢
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⣿⣿⢿⣿⣇⠀⠁⠀⠀⠈⠀⡼⠀⠀⢠⡓⠒⠀⠀⢸⡇
-⠀⠀⠀⠀⠀⣀⣤⣶⣿⣿⣿⣿⣮⣿⣿⣷⣤⣄⣠⣤⣾⣿⣿⣷⣴⠥⡀⠀⠀⣾⣇
-⠀⠀⠀⠀⣼⣿⣿⣿⣿⣿⣿⣆⠉⠉⠉⠉⠙⠛⢿⠟⠉⠀⠈⠙⢿⣷⣜⢢⣾⣿⣿⣷⡄
-⠀⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠀⠀⠀⠀⠀⢱⠀⠀⠀⠀⠘⣿⡿⣼⣿⣿⣿⣿⣿⡄
-⠀⠀⢠⣿⣿⣿⣿⣿⣿⣿⡿⣷⣄⠀⠀⠀⠀⠀⠀⢸⡀⠀⠀⢀⣼⣿⣷⣿⣿⣿⣿⣿⣿⡷
-⠀⠀⣸⣿⣿⣿⣿⣿⠿⠟⣱⣿⣿⣿⣶⠶⠖⠒⠋⠙⡏⠙⢻⣿⠿⣿⣿⣿⣿⣿⣿⣿⣿⠇
-⠀⠀⢹⣿⣿⣿⣿⣿⣷⣄⠙⢿⣿⣿⣿⣦⠀⠀⠀⢴⠅⠀⣼⠏⠀⠈⠙⠻⠿⢿⣿⠿⠉
-⠀⠀⠈⠻⣿⣿⣿⣿⣿⣿⡷⠚⠛⢿⣿⣿⣀⠀⠀⡘⠀⣰⡿
-⠀⠀⠀⠀⠈⠙⠻⠿⣿⣿⠃⠀⢈⢢⣿⣿⣿⣿⣿⣿⣿⡿⠃
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠉⠉⠁
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡀⣠⣤⣤⣄⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⣿⣿⣿⣿⣿⣿⣿⣯⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡴⠋⣽⠀⠀⢀⣤
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠶⣤⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡃⠀⢧⣀⣀⡼⠙⡇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣸⣿⣿⣿⣿⣿⡟⠉⠀⢀⠤⠭⡉⠁⢀⠤⠤⡈⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢧⡀⠀⠈⠉⠀⣰⠇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⠁⠀⠀⠀⣴⣦⠀⠀⠀⣴⣦⠀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⡶⠛⠁
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⠏⣠⣈⠹⣿⣿⣆⠀⠀⠀⠈⠁⠀⠀⠀⠈⠁⠐⣿⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⠁⠀⢸⡇
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢿⡀⠰⣿⣾⣿⣿⣿⠀⠀⠀⠀⠀⠉⠀⠉⠀⠀⠀⠘⢻⣦⠀⠀⠀⠀⠀⠀⣠⠞⠛⠛⠳⢾⣅
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢳⣤⣨⣿⣿⣿⣿⣿⡟⠀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣻⣇⠀⠀⠀⠀⠀⣻⠶⠶⢦⣄⠀⠈⠻⣆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣼⣿⣿⣿⣿⣿⣿⣿⡇⠈⠉⠓⠦⠤⠤⠤⠤⠖⠚⠉⢸⣿⠀⠀⠀⠀⢸⣧⣄⣀⡀⠀⠀⠀⠀⣿⡆
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣴⣿⣿⣿⣿⡿⣿⣿⣿⣿⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣾⡇⠀⠀⠀⠀⢸⣀⣀⠀⠈⠀⠀⠀⢰⣿⣇
+⠀⠀⠀⠀⠀⠀⠀⣀⣤⣴⣾⣿⣿⣿⣿⣿⣿⣿⣮⣻⣿⣿⣿⣷⣤⣀⡀⠀⠀⢀⣀⣴⣿⣿⣿⣿⣿⣷⣦⣼⣁⠈⠉⠁⠀⠀⠀⣾⣿⣿
+⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⠛⠿⣿⣿⣿⣿⣏⠛⢷⡀⠀⠀⣼⣿⣿⣿⣦⡀
+⠀⠀⠀⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧⠀⠀⠀⠀⠀⠀⠉⠉⠙⠛⠿⣿⣿⠟⠁⠀⠀⠀⠀⠀⠙⢿⣿⣿⣿⣮⡻⣶⣾⣿⣿⣿⣿⣿⣿⣆
+⠀⠀⠀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠹⣆⠀⠀⠀⠀⠀⠀⠀⠈⢿⣿⣿⣿⡇⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧
+⠀⠀⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢹⡆⠀⠀⠀⠀⠀⠀⠀⢸⣿⣿⣿⢹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣧
+⠀⢠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡇⠀⠀⠀⠀⠀⠀⠀⣼⣿⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡆
+⢀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⢻⣿⣿⣶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣼⣷⣄⣀⡀⠀⣀⣠⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡟⠇
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⣡⣿⣿⣿⣿⣿⣿⣿⣷⣶⣶⡶⠶⠛⠛⠉⠉⣿⠉⠉⠛⠻⣿⣿⡿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣍⠁⠸⣿⣿⣿⣿⣿⣿⣿⣿⣏⠁⠀⠀⠀⠀⠀⠀⠀⡟⠀⠀⠀⢰⣿⣿⠃⠈⠻⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁
+⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠈⠻⣿⣿⣿⣿⣿⣿⣿⣷⡄⠀⠀⣀⡠⣤⣼⡧⠤⠀⢠⣿⡿⠃⠀⠀⠀⠀⠈⠛⠻⠿⢿⣿⣿⣿⣿⠿⠉
+⠀⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣀⣸⣿⣿⣿⣿⣿⣿⣿⡀⠀⠀⠀⠀⠀⣼⠀⠀⠀⣸⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠁
+⠀⠀⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠏⠁⠀⠉⠙⢿⣿⣿⣿⣷⣄⣀⠀⠀⢠⣟⣀⣀⣴⣿⣿⠁
+⠀⠀⠀⠀⠈⠙⠿⢿⣿⣿⣿⣿⣿⣿⡏⠀⠀⡀⠈⠲⣄⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇
+⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠛⠛⠿⠿⢄⣀⣀⣈⣳⣄⣽⣿⣿⣿⣿⣿⣿⣿⡿⠿⠿⠿⠛⠛⠋
 '''
 
 
@@ -244,7 +317,7 @@ def greet() -> None:
         return
     rows = MASCOT.strip("\n").splitlines()
     width = max(map(len, rows)) + 4
-    labels = {7: ("caesar", "bold"), 8: ("a task, or /help", "dim")}
+    labels = {11: ("caesar", "bold"), 12: ("a task, or /help", "dim")}
     for i, row in enumerate(rows):
         shade = "#%02x%02x%02x" % tuple(round(a + (b - a) * i / (len(rows) - 1)) for a, b in zip(TOP, BOTTOM))
         say(ERR, (row.ljust(width), shade), labels.get(i, ""))
@@ -320,6 +393,12 @@ def command(text: str, models, session: str = "", console_url: str | None = None
         models()
     elif name == "/init":
         write_config()
+    elif name == "/build-myself":
+        on = os.environ.get("CAESAR_BUILD_MYSELF") != "1"
+        os.environ["CAESAR_BUILD_MYSELF"] = "1" if on else "0"
+        say(OUT, "build-myself mode is ", ("on", "bold green") if on else ("off", "bold"),
+            (": caesar may change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass" if on
+             else ": writes to caesar's own procedure are refused", "dim"))
     elif name == "/session":
         say(OUT, "session ", (session, f"bold {ACCENT}"), (f"   come back to it with: caesar --session {session}", "dim"))
     elif name == "/history":
@@ -341,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--history", nargs="?", const="all", metavar="SESSION", help="show what a session did, sub-agents included, and stop; with no session, list the sessions")
     parser.add_argument("--init", action="store_true", help="write a starting configuration file, if there is none, and stop")
     parser.add_argument("--yes", action="store_true", help="carry out every action without asking; by default a command that does more than read, a file of secrets, unreviewed code and a publish are asked about first")
+    parser.add_argument("--build-myself", action="store_true", help="let caesar change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass first")
     parser.add_argument("--no-shell", action="store_true", help="refuse the shell verb; the agent keeps the catalog, read and write")
     parser.add_argument("--workdir", help="where commands run and files are read and written (default the current directory)")
     parser.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
@@ -348,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.init:
         write_config()
         return 0
+    os.environ["CAESAR_SELF"] = str(PROCEDURE)           # the procedure's scripts read these
+    os.environ["CAESAR_BUILD_MYSELF"] = "1" if args.build_myself else "0"
     if args.no_shell:
         os.environ["CAESAR_SHELL"] = "0"                 # the procedure's scripts read it
     try:
@@ -375,8 +457,12 @@ def main(argv: list[str] | None = None) -> int:
         return turn(caesar, first, " ".join(args.task), session, args.quiet, config.console)
     if not args.quiet:
         greet()
-        say(ERR, ("session ", "dim"), (session, ACCENT), ("  (carried on)" if args.session else "  (new)", "dim"))
-    prompt = "\033[1;38;2;224;168;74mcaesar>\033[0m " if OUT.is_terminal and not OUT.no_color else "caesar> "
+        say(ERR, ("session ", "dim"), (session, ACCENT), ("  (carried on)" if args.session else "  (new)", "dim"),
+            ("   build-myself mode is on", "bold green") if args.build_myself else "")
+    editing = line_editing()
+    mark = ("\001", "\002") if editing else ("", "")      # readline must be told which of the prompt takes no room
+    plain = not OUT.is_terminal or OUT.no_color or getattr(editing, "backend", "") == "editline"   # editline puts the colour in the wrong place
+    prompt = "caesar> " if plain else f"{mark[0]}\033[1;38;2;224;168;74m{mark[1]}caesar>{mark[0]}\033[0m{mark[1]} "
     while True:                                          # a prompt loop: one session, each line a task, a reply or a /command
         try:
             text = input(prompt).strip()

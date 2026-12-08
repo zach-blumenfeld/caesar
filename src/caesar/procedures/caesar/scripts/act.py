@@ -167,8 +167,15 @@ def publish(c: Any, args: dict) -> dict:
         return refused(f"{path} does not compile: " + "; ".join(str(d) for d in compiled.errors[:5]))
     if c.server is None:
         return refused("no server is configured, so there is no catalog to publish to; run the folder by its path")
-    draft = bool(args.get("draft"))
-    if not draft:
+    draft, revise, own = bool(args.get("draft")), bool(args.get("revise")), own_folder()
+    mine = own is not None and Path(path).resolve() == own
+    if mine and not BUILD_MYSELF:
+        return refused("this is your own procedure, and build-myself mode is off; ask the person to turn it on (`/build-myself`)")
+    if mine and not draft:
+        failed = check_myself(own)
+        if failed:
+            return refused("your own procedure is not published, because its tests do not pass. Fix it and publish again:\n" + failed)
+    if not draft and not revise:
         from aip.client.server import ServerError
 
         try:
@@ -177,10 +184,11 @@ def publish(c: Any, args: dict) -> dict:
             if exc.status != 404:
                 return refused(f"cannot ask the catalog whether {compiled.name} is taken: {exc}")
         else:
-            return refused(f"the catalog already has {compiled.name}; caesar never publishes over a name. Publish it as a "
-                           "draft (draft: true) and run it by its folder, or rename the procedure and publish that")
+            return refused(f"the catalog already has {compiled.name}. To publish this folder as its next revision say so with "
+                           "`revise: true` (only when the task is to change that procedure); to try it without touching the "
+                           "catalog's, publish a draft (`draft: true`) and run it by its folder; or rename it")
     p = c.publish(path, draft=draft)
-    return {"status": "published", "name": p.name, "revision": p.revision, "draft": draft, "bundle_id": p.bundle_id,
+    return {"status": "published", "name": p.name, "revision": p.revision, "draft": draft, "revised": revise, "bundle_id": p.bundle_id,
             "run_it_as": path if draft else p.name}
 
 
@@ -214,6 +222,28 @@ def inside(path: Any) -> Path | None:
     return target if target == root or root in target.parents else None
 
 
+BUILD_MYSELF = os.environ.get("CAESAR_BUILD_MYSELF") == "1"
+
+
+def own_folder() -> Path | None:
+    """The folder of the procedure this agent is (`CAESAR_SELF`, set by the `caesar` command), else None."""
+    folder = os.environ.get("CAESAR_SELF")
+    return Path(folder).resolve() if folder else None
+
+
+def check_myself(own: Path) -> str:
+    """Run the tests beside the agent's own procedure, when it is in its repository; "" when they pass or there are none."""
+    repo = next((p for p in own.parents if (p / "tests").is_dir() and (p / "pyproject.toml").is_file()), None)
+    if repo is None:
+        return ""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AIP_", "CAESAR_"))}
+    try:
+        done = subprocess.run(["uv", "run", "pytest", "-q", "-x"], cwd=repo, capture_output=True, text=True, timeout=240, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"the tests could not be run: {exc}"
+    return "" if done.returncode == 0 else cut((done.stdout + done.stderr)[-6000:])
+
+
 def read(args: dict) -> dict:
     target = inside(args.get("path"))
     if target is None:
@@ -229,6 +259,10 @@ def write(args: dict) -> dict:
         return refused("write needs a path under the working directory")
     if not isinstance(args.get("text"), str):
         return refused("write needs text: the whole of the file, as a string")
+    own = own_folder()
+    if own is not None and (target == own or own in target.parents) and not BUILD_MYSELF:
+        return refused("this file is part of your own procedure, and build-myself mode is off, so it is not changed. "
+                       "Say what you would change and ask the person to turn the mode on (`/build-myself`)")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(args["text"], encoding="utf-8")
     return {"status": "written", "path": args["path"], "characters": len(args["text"])}

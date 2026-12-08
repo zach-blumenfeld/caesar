@@ -32,7 +32,7 @@ Procedure caesar
     "The procedure to run is already known: run it with `aip run` and answer its pauses."
   Requires python 3.10
   Avoid
-    "Changing the catalog: retiring, pinning, or publishing over a name that exists."
+    "Changing the catalog beyond the task: retiring, pinning, or revising a procedure the task is not about."
     "Inventing data to make a run succeed, or finishing with an answer the outcomes do not support."
 
 Start "The task, and what was said earlier in the session; outcome is empty to begin." {

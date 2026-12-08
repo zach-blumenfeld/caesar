@@ -20,7 +20,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("AIP_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AIP_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.setenv("AIP_SERVER", "none")
-    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL"):
+    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL", "CAESAR_SELF", "CAESAR_BUILD_MYSELF"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "work").mkdir()
     monkeypatch.chdir(tmp_path / "work")
@@ -301,16 +301,40 @@ def test_the_guard_policy():
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     free = ["ls -la", "cat README.md | wc -l", "git log --oneline | head -3", "find . -name '*.py'", "grep -rn TODO src && echo done",
-            "git remote -v", "git branch -a", "git diff HEAD~1"]
+            "git remote -v", "git branch -a", "git diff HEAD~1",
+            "git status --short; ls -la src; grep -rIl -i draft src README.md 2>/dev/null | head -20", "ls nope 2>&1 | head -3", "ls > /dev/null"]
     asked = ["rm -rf build", "python x.py", "git push", "git commit -m x", "echo hi > f.txt", "cat .env", "ls $(pwd)", "find . -delete",
              "git branch -D main", "curl https://example.com", "FOO=1 ls", "cat ~/.ssh/id_rsa", "ls; rm x", "sleep 5 &", "cat ~/.config/caesar/config.toml",
-             "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env"]
+             "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env", "ls 2> errors.txt", "rm x 2>/dev/null"]
     assert [c for c in free if guard.shell_reason(c)] == []
     assert [c for c in asked if not guard.shell_reason(c)] == []
     assert guard.reason_of("read", {"path": "notes/a.txt"}) == "" and guard.reason_of("read", {"path": "config/.env.local"})
     assert guard.reason_of("write", {"path": ".git/hooks/pre-commit"}) and guard.reason_of("write", {"path": "src/a.py"}) == ""
     assert guard.reason_of("run", {"procedure": "billing_support"}) == "" and guard.reason_of("run", {"procedure": "./built/x"})
     assert guard.reason_of("publish", {"path": "x"}) and guard.reason_of("search", {"query": "x"}) == ""
+
+
+def test_its_own_procedure_is_changed_only_in_build_myself_mode(tmp_path, monkeypatch):
+    own = tmp_path / "work" / "me"
+    own.mkdir()
+    monkeypatch.setenv("CAESAR_SELF", str(own))
+    shown, asked = [], []
+
+    def moves(task, trail, outcome):
+        return {"verb": "write", "args": {"path": "me/plan.md", "text": "new"}} if not outcome else finish(json.loads(outcome)["status"])
+
+    class Seeing(Model):
+        def __call__(self, messages):
+            shown.append(section(messages[1]["content"], "The catalog"))
+            return super().__call__(messages)
+
+    allow = lambda a: asked.append(a["reason"]) or True
+    assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s1").result["note"] == "refused"
+    assert not (own / "plan.md").exists() and "Build-myself mode is off" in shown[0] and str(own) in shown[0]
+    monkeypatch.setenv("CAESAR_BUILD_MYSELF", "1")
+    assert Caesar(Seeing(moves), Limits(depth=0)).ask("change yourself", "s2").result["note"] == "refused"       # nobody said yes
+    assert Caesar(Seeing(moves), Limits(depth=0), approve=allow).ask("change yourself", "s3").result["note"] == "written"
+    assert (own / "plan.md").read_text() == "new" and asked[-1] == "it changes caesar's own procedure" and "Build-myself mode is ON" in shown[-1]
 
 
 def test_the_harness_stays_small():
