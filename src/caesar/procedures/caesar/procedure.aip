@@ -1,0 +1,150 @@
+# caesar/procedure.aip
+#
+# The whole agent, as a procedure. `caesar "<task>"` drives it: a chat model outside the run
+# answers each pause of `plan`, one call each and no tools, and the runtime does the rest. What
+# the agent can do is what `act` (scripts/act.py) allows: search the catalog, run and resume
+# procedures, publish a new one, run a shell command, read and write a file.
+#
+# Sub-agents are the `subagent` step. `plan` says `delegate` with a list of sub-tasks; the `For`
+# pauses with one task per sub-task; whoever drives the run answers each. Caesar's harness answers
+# a step named `subagent` by starting a fresh agent on it, one level down, on the model the
+# sub-task names, within its limits on depth and fan-out; any other driver may do the sub-task
+# itself. Nothing in this file starts a
+# model: a run pauses, and the driver answers.
+#
+# Permission is the `approve` step. `guard` (scripts/guard.py) says whether a verb needs the
+# person's leave: anything but a read-only command, a file that usually holds secrets, unreviewed
+# code, a change to the catalog. The run then pauses at `approve`, and Caesar's harness answers
+# that pause by asking the person, never the model. Each answer is in the run's record.
+#
+# `plan` is one call with no conversation behind it. What it knows of earlier turns is `trail`,
+# which `recall` reads from this run's own record (scripts/recall.py): the agent's memory is the
+# run history, and its context management is that one script. What it knows of the session's
+# earlier tasks is `earlier`, which the driver reads from the records of the session's earlier runs
+# and gives as an input; it stays in state for the whole run.
+
+Procedure caesar
+  "Do a task: run the catalog's procedure that fits, work with the shell and files when none does, hand independent parts to sub-agents, and finish with the result or a question."
+
+  Use_When
+    "A task is to be done by an agent with nothing but this procedure: `caesar \"<task>\"` runs it."
+  Do_Not_Use_When
+    "The procedure to run is already known: run it with `aip run` and answer its pauses."
+  Requires python 3.10
+  Avoid
+    "Changing the catalog: retiring, pinning, or publishing over a name that exists."
+    "Inventing data to make a run succeed, or finishing with an answer the outcomes do not support."
+
+Start "The task, and what was said earlier in the session; outcome is empty to begin." {
+  task: string    "What is to be done, in the requester's words."
+  earlier: string "Empty in a new session; on a later turn, the session so far: each task the person gave and what the agent ended it with."
+  outcome: string "Empty to begin; inside the run it is what the last verb came to."
+  limits: string  "What this agent may do: how deep it is, and whether and how widely it may delegate."
+  models: string  "The models a sub-agent may be given, by name, with what each is for."
+  Next_Step search
+}
+
+Execute search "List the catalog's procedures that may fit the task, and this session's runs so far." {
+  Read task
+  Run_Script scripts/search.py
+  Produce catalog: string "The procedures that may fit, best first, with what each takes; then this session's runs."
+  Next_Step work
+}
+
+Loop work Until done, At_Most 60, Else_Exit {
+  Execute recall "What the agent has done so far, read from this run's own record." {
+    Read task
+    Run_Script scripts/recall.py
+    Produce trail: string "Every verb carried out before the last one, oldest first, each with the head of its outcome."
+    Next_Step plan
+  }
+
+  Task_Agent plan "Say the next verb to use and its arguments, or finish with the result or a question for the person." {
+    Read task, earlier, catalog, trail, outcome, limits, models
+    Prompt assets/plan.md
+    Use references/verbs.md "The verbs, their arguments and what each answers with."
+    Produce verb: choice [search, runs, run, resume, publish, shell, read, write, delegate, finish] "The verb to use next."
+            args: object        "The verb's arguments, as the reference says; {} for delegate and finish."
+            subtasks: list      "For delegate: the sub-tasks, each an object with task (a self-contained string) and model (a name from the models, or empty for your own); otherwise []."
+            note: string        "When finishing: the result, or the question for the person; otherwise empty."
+            done: true_or_false "True exactly when the verb is finish."
+    Next_Step how
+  }
+
+  Route how "A delegate goes to sub-agents; every other verb goes to the guard before it is carried out." {
+    Read verb
+    delegate -> each_subtask
+    search   -> guard
+    runs     -> guard
+    run      -> guard
+    resume   -> guard
+    publish  -> guard
+    shell    -> guard
+    read     -> guard
+    write    -> guard
+    finish   -> Continue
+  }
+
+  Execute guard "Does the person have to allow this verb first? The policy is this script; nothing is carried out here." {
+    Read verb, args
+    Run_Script scripts/guard.py
+    Produce ask: true_or_false "True when the verb changes something, runs unreviewed code or reads a file that usually holds secrets."
+            reason: string     "Why it is asked about; empty when it is not."
+    Next_Step gate
+  }
+
+  Route gate "A verb that only reads goes straight to act; any other waits for the person." {
+    Read ask
+    true  -> approve
+    false -> act
+  }
+
+  Task_Agent approve "Ask the person whether this may be carried out, showing them the verb, its arguments and the reason it is asked about. Answer with what they say, never for them." {
+    Read verb, args, reason
+    Produce approved: true_or_false "True only when the person said yes to exactly this."
+    Next_Step permit
+  }
+
+  Route permit "Carried out when the person allowed it; otherwise plan is told it was not." {
+    Read approved
+    true  -> act
+    false -> decline
+  }
+
+  Execute decline "The outcome of a verb the person did not allow: nothing was carried out." {
+    Read verb, reason
+    Run_Script scripts/decline.py
+    Produce outcome: string "That the verb was not carried out, and why it needed permission."
+    Continue
+  }
+
+  Execute act "Carry out the one verb plan said; no model is called here." {
+    Read verb, args
+    Run_Script scripts/act.py
+    Produce outcome: string "What the verb came to, as JSON: a run's status and its result, pause or error; a command's output; a file's text; or why it was refused."
+    Continue
+  }
+
+  For each_subtask Over subtasks As subtask, At_Most 64, Collect report Into reports {
+    Task_Agent subagent "Do this sub-task on its own, as a fresh agent that knows nothing else of the task, and answer with a report of what came of it: {subtask}" {
+      Read subtask
+      Produce report: string "What the sub-task came to: the result, or why it was not done."
+      Continue
+    }
+
+    Next_Step gather
+  }
+
+  Execute gather "Put each report beside its sub-task, as the outcome plan reads next." {
+    Read subtasks, reports
+    Run_Script scripts/gather.py
+    Produce outcome: string "The sub-tasks and their reports, as JSON."
+    Continue
+  }
+
+  Next_Step end
+}
+
+End "The result of the task, or the question for the person." {
+  Read note
+}

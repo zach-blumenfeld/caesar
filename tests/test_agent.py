@@ -1,0 +1,319 @@
+"""The harness with a scripted stand-in for the model: no key, no network. Each test runs the real
+`caesar` procedure through aip, scripts included, in a temporary home with no server."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import threading
+
+import pytest
+from aip import Client, Done
+from aip.chat import Completion
+
+from caesar import PROCEDURE, Caesar, Limits
+from caesar.agent import Caesar as Harness
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIP_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AIP_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("AIP_SERVER", "none")
+    for name in ("AIP_AGENT", "AIP_SESSION", "CAESAR_SHELL"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+
+
+def section(message: str, heading: str) -> str:
+    """The text under one `## heading` of the plan prompt."""
+    return message.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0].strip()
+
+
+class Model:
+    """Answers `plan` from a script: `moves(task, trail, outcome)` gives the next answer. It
+    keeps every task it was asked about, so a test can see which agents ran."""
+
+    def __init__(self, moves):
+        self.moves, self.tasks, self.lock = moves, [], threading.Lock()
+
+    def __call__(self, messages):
+        text = messages[-1]["content"] if len(messages) == 2 else messages[1]["content"]
+        task, trail, outcome = section(text, "The task"), section(text, "Earlier verbs"), section(text, "The last outcome")
+        with self.lock:
+            if task not in self.tasks:
+                self.tasks.append(task)
+        answer = {"verb": "finish", "args": {}, "subtasks": [], "note": "", "done": False, **self.moves(task, trail, outcome)}
+        answer["done"] = answer["verb"] == "finish"
+        return Completion({"role": "assistant", "content": json.dumps(answer)}, "stop", 10, 5, {"model": "scripted"})
+
+
+def finish(note: str) -> dict:
+    return {"verb": "finish", "note": note}
+
+
+def test_the_shell_verb():
+    def moves(task, trail, outcome):
+        if not outcome:
+            return {"verb": "shell", "args": {"command": "echo hello from the shell"}}
+        return finish("said: " + json.loads(outcome)["stdout"].strip())
+
+    result = Caesar(Model(moves), Limits(depth=0)).ask("say hello", "s1")
+    assert isinstance(result, Done) and result.result["note"] == "said: hello from the shell"
+
+
+def test_earlier_verbs_are_recalled_from_the_run_record():
+    seen = []
+
+    def moves(task, trail, outcome):
+        seen.append(trail)
+        if len(seen) <= 3:
+            return {"verb": "shell", "args": {"command": f"echo turn {len(seen)}"}}
+        return finish("done")
+
+    Caesar(Model(moves), Limits(depth=0)).ask("three commands", "s1")
+    assert seen[0] == "" and seen[1] == ""                # the last verb is the outcome, not yet the record
+    assert "echo turn 1" in seen[2] and "turn 1\\n" in seen[2] and "echo turn 2" not in seen[2]
+    assert seen[3].index("echo turn 1") < seen[3].index("echo turn 2")
+
+
+def test_write_then_read_stays_under_the_working_directory(tmp_path):
+    def moves(task, trail, outcome):
+        if not outcome:
+            return {"verb": "write", "args": {"path": "notes/a.txt", "text": "one"}}
+        if '"written"' in outcome:
+            return {"verb": "read", "args": {"path": "../../outside.txt"}}
+        return finish(json.loads(outcome)["status"])
+
+    result = Caesar(Model(moves), Limits(depth=0)).ask("write and read", "s1")
+    assert (tmp_path / "work" / "notes" / "a.txt").read_text() == "one"
+    assert result.result["note"] == "refused"
+
+
+def test_no_shell(monkeypatch):
+    monkeypatch.setenv("CAESAR_SHELL", "0")
+
+    def moves(task, trail, outcome):
+        if not outcome:
+            return {"verb": "shell", "args": {"command": "echo no"}}
+        return finish(json.loads(outcome)["status"])
+
+    assert Caesar(Model(moves), Limits(depth=0)).ask("try the shell", "s1").result["note"] == "refused"
+
+
+def delegating(parts):
+    """A first agent that delegates `parts` and finishes with the reports; sub-agents that answer `did <part>`."""
+    def moves(task, trail, outcome):
+        if task == "the whole job":
+            if not outcome:
+                return {"verb": "delegate", "subtasks": parts}
+            reports = json.loads(outcome)["reports"]
+            return finish(" | ".join(r["report"] for r in reports))
+        return finish("did " + task.rsplit(": ", 1)[1])
+    return moves
+
+
+def test_sub_agents_answer_a_delegate():
+    model, events = Model(delegating(["part a", "part b"])), []
+    caesar = Caesar(model, Limits(depth=1, fanout=4), on_event=events.append)
+    result = caesar.ask("the whole job", "s1")
+    assert result.result["note"] == "did part a | did part b"
+    assert caesar.started == 2 and len(model.tasks) == 3
+    assert sorted(e["session"] for e in events if e["event"] == "agent") == ["s1", "s1.1", "s1.2"]
+    runs = Client().runs(session="s1.1")                                    # each sub-agent's run is its own session's
+    assert [r.name for r in runs] == ["caesar"]
+
+
+def test_fanout_limit():
+    caesar = Caesar(Model(delegating(["a", "b", "c"])), Limits(depth=1, fanout=2))
+    notes = caesar.ask("the whole job", "s1").result["note"].split(" | ")
+    assert notes[:2] == ["did a", "did b"] and notes[2].startswith("not run: one delegate carries at most 2")
+    assert caesar.started == 2
+
+
+def test_depth_limit():
+    def moves(task, trail, outcome):                                        # every agent delegates once, however deep
+        if not outcome:
+            return {"verb": "delegate", "subtasks": ["go deeper"]}
+        return finish(json.loads(outcome)["reports"][0]["report"])
+
+    caesar = Caesar(Model(moves), Limits(depth=2, fanout=4))
+    note = caesar.ask("the whole job", "s1").result["note"]
+    assert note.startswith("not run: the depth limit is 2") and caesar.started == 2
+
+
+def test_agents_limit():
+    caesar = Caesar(Model(delegating(["a", "b", "c"])), Limits(depth=1, fanout=4, agents=1))
+    notes = caesar.ask("the whole job", "s1").result["note"].split(" | ")
+    assert sum(n.startswith("did ") for n in notes) == 1 and sum("the most allowed" in n for n in notes) == 2
+
+
+def test_a_failing_sub_agent_reports_and_the_parent_goes_on():
+    def moves(task, trail, outcome):
+        if task != "the whole job":
+            raise RuntimeError("the model is down")
+        return delegating(["a"])(task, trail, outcome)
+
+    note = Caesar(Model(moves), Limits(depth=1)).ask("the whole job", "s1").result["note"]
+    assert note == "failed: the model is down"
+
+
+def test_a_sub_task_runs_on_the_model_it_names():
+    def first(task, trail, outcome):
+        if not outcome:
+            return {"verb": "delegate", "subtasks": [{"task": "build it", "model": "builder"}, {"task": "look it up", "model": ""},
+                                                     {"task": "guess", "model": "nobody"}]}
+        return finish(" | ".join(r["report"] for r in json.loads(outcome)["reports"]))
+
+    general = Model(lambda task, trail, outcome: first(task, trail, outcome) if task == "the whole job" else finish("general did " + task))
+    builder = Model(lambda task, trail, outcome: finish("builder did " + task))
+    caesar = Caesar({"general": general, "builder": builder}, Limits(depth=1), uses={"builder": "Building procedures."})
+    notes = caesar.ask("the whole job", "s1").result["note"].split(" | ")
+    assert notes[0] == "builder did build it" and notes[1] == "general did look it up"
+    assert notes[2].startswith("not run: there is no model named 'nobody'") and caesar.started == 2
+    assert builder.tasks == ["build it"]
+
+
+def test_the_agent_is_shown_the_models():
+    shown = []
+
+    def moves(task, trail, outcome):
+        return finish("ok")
+
+    class Seeing(Model):
+        def __call__(self, messages):
+            shown.append(section(messages[1]["content"], "The models"))
+            return super().__call__(messages)
+
+    Caesar({"general": Seeing(moves), "local": Seeing(moves)}, Limits(depth=0), uses={"local": "Simple sub-tasks."}).ask("t", "s1")
+    assert "- general: no description (yours)" in shown[0] and "- local: Simple sub-tasks." in shown[0]
+
+
+def test_the_configuration_file(tmp_path, monkeypatch):
+    from caesar.config import ConfigError, export_decision, load
+
+    path = tmp_path / "caesar.toml"
+    path.write_text('''
+[models.general]
+uri = "https://example.test/v1"
+name = "small"
+key_env = "SOME_KEY"
+
+[models.local]
+uri = "http://localhost:11434/v1"
+name = "qwen"
+use = "Simple sub-tasks."
+
+[decision]
+url = "https://decide.test"
+key = "d-key"
+''')
+    with pytest.raises(ConfigError, match="SOME_KEY"):
+        load(path)
+    monkeypatch.setenv("SOME_KEY", "k")
+    config = load(path)
+    assert config.models["general"].key == "k" and config.models["general"].use == "Everyday planning and work."
+    assert config.models["local"].key is None and config.models["local"].model == "qwen"
+    monkeypatch.delenv("AIP_DECISION_MODEL", raising=False)
+    monkeypatch.delenv("AIP_DECISION_MODEL_KEY", raising=False)
+    export_decision(config)
+    settings = Client().settings
+    assert settings.decision_model_url == "https://decide.test" and settings.decision_model_key == "d-key"
+    assert load(tmp_path / "missing.toml").models == {}
+
+
+def test_the_prompt_loop_commands(tmp_path, monkeypatch, capsys):
+    from caesar import cli
+
+    monkeypatch.setattr(cli, "models_of", lambda config, name: ({"general": Model(lambda *a: finish("ok"))}, {"general": "Everyday."}, {"general": "scripted"}))
+    monkeypatch.setattr(cli, "turn", lambda *a: pytest.fail("a command went to the model"))
+    monkeypatch.setenv("CAESAR_CONFIG", str(tmp_path / "c" / "config.toml"))
+    lines = iter(["/help", "/models", "/nope", "exit", "/init", "/init", "/session", "/quit"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(lines))
+    assert cli.main([]) == 0
+    out = capsys.readouterr().out
+    assert "/models   the configured models" in out and "general (the first agent): scripted  Everyday." in out
+    assert "there is no command /nope" in out and "/exit leaves" in out
+    assert "come back to it with: caesar --session caesar-" in out
+    assert out.count("caesar: wrote") == 1 and "is already there" in out
+    assert cli.load(tmp_path / "c" / "config.toml").models == {}        # the template changes nothing until edited
+    assert cli.main(["--init"]) == 0
+
+
+def test_the_session_so_far_stays_in_view_for_the_whole_turn():
+    """A later turn is shown the earlier ones on every pass, not only until its first verb."""
+    seen = []
+
+    def moves(task, trail, outcome):
+        return {"verb": "shell", "args": {"command": "echo looked"}} if not outcome else finish("did both")
+
+    class Seeing(Model):
+        def __call__(self, messages):
+            seen.append(section(messages[1]["content"], "Earlier in this conversation"))
+            return super().__call__(messages)
+
+    earlier = "The person: list two fixes\nYou: 1. harden .gitignore 2. add a scanner"
+    result = Caesar(Seeing(moves), Limits(depth=0)).ask("do all of those", "s1", earlier)
+    assert result.result["note"] == "did both" and len(seen) == 2
+    assert all("harden .gitignore" in s for s in seen)
+
+
+def touching(command="touch made.txt"):
+    def moves(task, trail, outcome):
+        return {"verb": "shell", "args": {"command": command}} if not outcome else finish(json.loads(outcome)["status"])
+    return moves
+
+
+def test_a_command_that_changes_something_waits_for_the_person(tmp_path):
+    asked = []
+    assert Caesar(Model(touching()), Limits(depth=0)).ask("make a file", "s1").result["note"] == "refused"      # nobody to ask
+    assert not (tmp_path / "work" / "made.txt").exists()
+    no = Caesar(Model(touching()), Limits(depth=0), approve=lambda a: asked.append(a) or False)
+    assert no.ask("make a file", "s2").result["note"] == "refused" and not (tmp_path / "work" / "made.txt").exists()
+    assert asked[0]["args"] == {"command": "touch made.txt"} and "read-only" in asked[0]["reason"] and asked[0]["session"] == "s2"
+    yes = Caesar(Model(touching()), Limits(depth=0), approve=lambda a: True)
+    assert yes.ask("make a file", "s3").result["note"] == "ran" and (tmp_path / "work" / "made.txt").exists()
+    steps = [e["step"] for e in Client().run_record(Client().runs(session="s3")[0].run_id).history]
+    assert steps[steps.index("guard"):steps.index("act") + 1] == ["guard", "gate", "approve", "permit", "act"]   # the answer is in the record
+
+
+def test_a_read_only_command_is_not_asked_about():
+    asked = []
+    caesar = Caesar(Model(touching("ls -la | head -5; git status")), Limits(depth=0), approve=lambda a: asked.append(a) or False)
+    assert caesar.ask("look", "s1").result["note"] == "ran" and asked == []
+
+
+def test_a_file_of_secrets_is_asked_about(tmp_path):
+    (tmp_path / "work" / ".env").write_text("KEY=very-secret")
+
+    def moves(task, trail, outcome):
+        return {"verb": "read", "args": {"path": ".env"}} if not outcome else finish(outcome)
+
+    note = Caesar(Model(moves), Limits(depth=0)).ask("read it", "s1").result["note"]
+    assert "refused" in note and "very-secret" not in note
+
+
+def test_the_guard_policy():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("guard", PROCEDURE / "scripts" / "guard.py")
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    free = ["ls -la", "cat README.md | wc -l", "git log --oneline | head -3", "find . -name '*.py'", "grep -rn TODO src && echo done",
+            "git remote -v", "git branch -a", "git diff HEAD~1"]
+    asked = ["rm -rf build", "python x.py", "git push", "git commit -m x", "echo hi > f.txt", "cat .env", "ls $(pwd)", "find . -delete",
+             "git branch -D main", "curl https://example.com", "FOO=1 ls", "cat ~/.ssh/id_rsa", "ls; rm x", "sleep 5 &", "cat ~/.config/caesar/config.toml",
+             "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env"]
+    assert [c for c in free if guard.shell_reason(c)] == []
+    assert [c for c in asked if not guard.shell_reason(c)] == []
+    assert guard.reason_of("read", {"path": "notes/a.txt"}) == "" and guard.reason_of("read", {"path": "config/.env.local"})
+    assert guard.reason_of("write", {"path": ".git/hooks/pre-commit"}) and guard.reason_of("write", {"path": "src/a.py"}) == ""
+    assert guard.reason_of("run", {"procedure": "billing_support"}) == "" and guard.reason_of("run", {"procedure": "./built/x"})
+    assert guard.reason_of("publish", {"path": "x"}) and guard.reason_of("search", {"query": "x"}) == ""
+
+
+def test_the_harness_stays_small():
+    """The experiment's measure: what is left outside the procedure. Raise this only on purpose."""
+    lines = [line for line in inspect.getsource(Harness).splitlines() if line.strip() and not line.strip().startswith(("#", '"""'))]
+    assert len(lines) <= 60, f"the harness is {len(lines)} lines"

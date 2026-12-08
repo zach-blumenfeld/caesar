@@ -1,0 +1,26 @@
+[project]
+name = "caesar"
+version = "0.0.1"
+description = "An agent whose harness is one loop; the rest is an AIP procedure."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "agent-instruction-protocol==0.9.0",
+    "rich>=13",
+]
+
+[project.scripts]
+caesar = "caesar.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/caesar"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
