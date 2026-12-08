@@ -49,6 +49,20 @@ def secret(text: str) -> bool:
     return bool(SECRET.search(text))
 
 
+def outside(word: str) -> bool:
+    """Whether a word of a command names a place outside the working directory."""
+    piece = word.split("=", 1)[-1] if word.startswith("-") else word
+    if piece == "/dev/null" or not (piece.startswith(("/", "~")) or ".." in piece.split("/")):
+        return False
+    here = Path.cwd().resolve()
+    try:
+        there = Path(os.path.expanduser(piece))
+        there = (there if there.is_absolute() else here / there).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return True
+    return there != here and here not in there.parents
+
+
 def shell_reason(command: str) -> str:
     """Why a command is asked about, or "" when every part of it only reads."""
     if secret(command):
@@ -70,6 +84,9 @@ def shell_reason(command: str) -> str:
             continue
         if "=" in name or name not in READ_ONLY:
             return f"`{name}` is not one of the read-only commands"
+        beyond = next((w for w in words[1:] if outside(w)), "")
+        if beyond:
+            return f"it reads {beyond}, which is outside the working directory, and what it prints goes to the model and into the run record"
         if name == "find" and FIND_ACTS & set(words):
             return "`find` is given an action that runs or deletes"
         if name == "git":

@@ -8,7 +8,8 @@ why; nothing changed, and you choose again.
 Some verbs are shown to the person first, and carried out only when they say yes: a `shell`
 command that does more than read (anything but `ls`, `cat`, `grep`, `find`, `git status` and the
 like, or with a redirect), a `read` or `write` of a file that usually holds secrets (`.env`,
-keys, credentials), a `run` of a procedure from a folder, and every `publish`. So say exactly the
+keys, credentials), a `run` of a procedure from a folder, and every `publish`. A read-only command that names a
+place outside the working directory is shown first too. So say exactly the
 command you mean, one change at a time, and prefer a read-only command when it answers the
 question. When the person says no the outcome is `refused`: do not try the same thing another
 way.
@@ -78,7 +79,9 @@ fail it is refused with their output.
 
 Runs one command through the shell in the working directory. Answers `{"status": "ran", "exit",
 "stdout", "stderr"}`, or `{"status": "timed_out"}`. Long output is cut. Nothing is kept between
-commands but the files: a `cd` or a variable set in one command is gone in the next.
+commands but the files: a `cd` or a variable set in one command is gone in the next. Commands run
+in a sandbox: they write only under the working directory and temporary folders, and cannot read
+key stores. An outcome with a `sandbox` note was stopped by it.
 
 ## read
 

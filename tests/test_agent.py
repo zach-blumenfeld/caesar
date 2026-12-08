@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 from aip import Client, Done
@@ -309,6 +312,10 @@ def test_the_guard_policy():
     assert [c for c in free if guard.shell_reason(c)] == []
     assert guard.shell_reason("caesar --console") == "" and guard.shell_reason("caesar --console --yes") and guard.shell_reason("caesar --evolve")
     assert [c for c in asked if not guard.shell_reason(c)] == []
+    beyond = ["cat /etc/hosts", "ls ~", "grep -r key ~/dev", "cat ../other/notes.txt", "ls src/../../..", "find / -name notes", "head --lines=3 /etc/passwd"]
+    within = ["cat src/../README.md", "ls ./src", "ls > /dev/null", "grep -rn 'a/b' src"]
+    assert [c for c in beyond if "outside the working directory" not in guard.shell_reason(c)] == []
+    assert [c for c in within if guard.shell_reason(c)] == []
     assert guard.reason_of("read", {"path": "notes/a.txt"}) == "" and guard.reason_of("read", {"path": "config/.env.local"})
     assert guard.reason_of("write", {"path": ".git/hooks/pre-commit"}) and guard.reason_of("write", {"path": "src/a.py"}) == ""
     assert guard.reason_of("run", {"procedure": "billing_support"}) == "" and guard.reason_of("run", {"procedure": "./built/x"})
@@ -342,3 +349,29 @@ def test_the_harness_stays_small():
     """The experiment's measure: what is left outside the procedure. Raise this only on purpose."""
     lines = [line for line in inspect.getsource(Harness).splitlines() if line.strip() and not line.strip().startswith(("#", '"""'))]
     assert len(lines) <= 60, f"the harness is {len(lines)} lines"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the sandbox is macOS's")
+def test_what_the_procedure_runs_is_sandboxed(tmp_path, monkeypatch):
+    """A command the person allowed still cannot write outside the working directory or read a
+    key store; inside the working directory it works as before."""
+    from caesar import sandbox
+
+    stray = Path.home() / f".caesar-sandbox-test-{os.getpid()}"
+    monkeypatch.setattr(sandbox, "UNREADABLE", [*sandbox.UNREADABLE, tmp_path / "keys"])
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "id").write_text("very-secret")
+    command = f"echo inside > made.txt && cat made.txt; touch {stray}; cat {tmp_path / 'keys' / 'id'}"
+
+    def moves(task, trail, outcome):
+        return {"verb": "shell", "args": {"command": command}} if not outcome else finish(outcome)
+
+    assert sandbox.install()
+    try:
+        note = json.loads(Caesar(Model(moves), Limits(depth=0), approve=lambda asked: True).ask("try the walls", "s1").result["note"])
+    finally:
+        sandbox.off()
+        existed = stray.exists()
+        stray.unlink(missing_ok=True)
+    assert "inside" in note["stdout"] and (tmp_path / "work" / "made.txt").read_text().strip() == "inside"
+    assert not existed and "very-secret" not in note["stdout"] and "not permitted" in note["stderr"] and "sandbox" in note

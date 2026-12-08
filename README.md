@@ -129,8 +129,21 @@ loop) shows what one did: each agent's task, every verb with what came of it, an
 `examples/scripted.py` runs the real procedure and harness with a scripted stand-in for the
 model, sub-agents included, to look at in the console without a key.
 
-The agent runs shell commands in the working directory without asking. `--no-shell` turns that
-verb off; `read` and `write` only ever take a path under the working directory.
+`--no-shell` turns the shell verb off; `read` and `write` only ever take a path under the working
+directory.
+
+## The sandbox
+
+On macOS everything the procedure runs, its scripts, the shell commands they start and the
+scripts of any procedure they run, is started under `sandbox-exec` (`src/caesar/sandbox.py`).
+Inside, files are written only under the working directory, temporary folders and tool caches;
+key stores, caesar's configuration, the profiles' database passwords and other agents'
+transcripts cannot be read. A yes at a permission prompt does not lift it, and neither does
+`--yes`. The network stays open. `--no-sandbox` turns it off; elsewhere than macOS there is none,
+and the prompt's first line says `sandbox OFF`.
+
+A read-only command is still run without asking, unless it names a place outside the working
+directory; then it is shown first.
 
 ## Permission, and building itself
 
@@ -180,6 +193,8 @@ src/caesar/cli.py                    the terminal around it: flags, token counts
 src/caesar/config.py                 the models by name, and the decision model
 src/caesar/profile.py                profiles: the memory each runs on, and starting it
 src/caesar/setup.py                  the first-run walk-through
+src/caesar/dawn.py                   dawn: what a model may see of past sessions, and what it may do alone
+src/caesar/sandbox.py                the sandbox around what the procedure runs
 src/caesar/procedures/caesar/        the agent: procedure.aip, the plan prompt, the verbs, the scripts
 tests/test_agent.py                  the real procedure driven by a scripted model; no key, no network
 ```

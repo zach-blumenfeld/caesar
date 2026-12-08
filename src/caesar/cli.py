@@ -24,7 +24,7 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
-from caesar import dawn
+from caesar import dawn, sandbox
 from caesar import profile as profiles
 from caesar import setup, show
 from caesar.config import USES, ConfigError, config_path, export_decision, init, load
@@ -656,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--init", action="store_true", help="write a commented configuration file to edit by hand, if there is none, and stop")
     parser.add_argument("--yes", action="store_true", help="carry out every action without asking; by default a command that does more than read, a file of secrets, unreviewed code and a publish are asked about first")
     parser.add_argument("--evolve", action="store_true", help="let caesar change its own procedure and publish it as a new revision; it asks before each change, and its tests must pass first")
+    parser.add_argument("--no-sandbox", action="store_true", help="run commands and procedure scripts with your full access; by default (macOS) they write only under the "
+                        "working directory and temporary folders, and cannot read key stores or caesar's configuration")
     parser.add_argument("--no-shell", action="store_true", help="refuse the shell verb; the agent keeps the catalog, read and write")
     parser.add_argument("--workdir", help="where commands run and files are read and written (default the current directory)")
     parser.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
@@ -669,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
     look()
     if args.no_shell:
         os.environ["CAESAR_SHELL"] = "0"                 # the procedure's scripts read it
+    sandboxed = False if args.no_sandbox or os.environ.get("CAESAR_SANDBOX") == "0" else sandbox.install()
     interactive = sys.stdin.isatty() and ERR.is_terminal
     greeted = False
     try:
@@ -744,7 +747,8 @@ def main(argv: list[str] | None = None) -> int:
         if not greeted:
             greet()
         say(ERR, ("profile ", "dim"), (profile.name if profile else "none", ACCENT), ("   session ", "dim"), (session, ACCENT),
-            ("  (carried on)" if args.session else "  (new)", "dim"), ("   /console shows every run", "dim"))
+            ("  (carried on)" if args.session else "  (new)", "dim"), ("   sandbox ", "dim"),
+            ("on", "green") if sandboxed else ("OFF", "bold red"), ("   /console shows every run", "dim"))
     read = line_reader()
     while True:                                          # a prompt loop: one session, each line a task, a reply or a /command
         try:

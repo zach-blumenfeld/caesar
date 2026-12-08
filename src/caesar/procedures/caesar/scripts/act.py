@@ -210,7 +210,11 @@ def shell(args: dict) -> dict:
     except subprocess.TimeoutExpired as exc:
         partial = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         return {"status": "timed_out", "seconds": seconds, "stdout": cut(partial)}
-    return {"status": "ran", "exit": done.returncode, "stdout": cut(done.stdout), "stderr": cut(done.stderr)}
+    ran = {"status": "ran", "exit": done.returncode, "stdout": cut(done.stdout), "stderr": cut(done.stderr)}
+    if done.returncode and os.environ.get("CAESAR_SANDBOX") == "1" and "not permitted" in (done.stderr + done.stdout):
+        ran["sandbox"] = ("You run in a sandbox: files are written only under the working directory and temporary folders, and key stores "
+                          "cannot be read. If this command needed more, do not work around it: tell the person, who may start caesar with --no-sandbox.")
+    return ran
 
 
 def inside(path: Any) -> Path | None:
