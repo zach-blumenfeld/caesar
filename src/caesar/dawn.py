@@ -78,9 +78,22 @@ def scan(folder: Path) -> list[str]:
     for path in sorted(folder.rglob("*")):
         if path.is_file() and path.stat().st_size < 2_000_000:
             text = path.read_text(encoding="utf-8", errors="replace")
-            if any(shape.search(text) for shape in SECRET_SHAPES):
+            if leaks(text):
                 hits.append(str(path.relative_to(folder)))
     return hits
+
+
+ASSIGNED = next(shape for shape in SECRET_SHAPES if "passw" in shape.pattern)
+LITERAL = re.compile(r"""["']?(?=[^"'\s]*\d)[A-Za-z0-9+/_=.!@#%^&*-]{8,}["']?$""")      # eight or more key-like characters with a digit
+
+
+def leaks(text: str) -> bool:
+    """Whether a file a procedure is made of holds a secret. Stricter about `name = value` than
+    `redact` is: code and prose say `token = args.token` and `Credentials: none` honestly, so
+    there only a literal value that looks like a key counts."""
+    if any(shape.search(text) for shape in SECRET_SHAPES if shape is not ASSIGNED):
+        return True
+    return any(LITERAL.match(found.group(found.lastindex)) for found in ASSIGNED.finditer(text))
 
 
 NOISE = re.compile(r"<(system-reminder|command-[\w-]+|local-command-[\w-]+|pasted_content[^>]*|task-notification)>.*?</\1>|<[\w-]+>.*?</[\w-]+>", re.S)
@@ -106,7 +119,7 @@ def said(row: dict) -> list[tuple[str, str]]:
     return out
 
 
-def digest(path: Path, cap: int = 6000) -> str:
+def digest(path: Path, cap: int = 5000) -> str:
     """One session as a short, redacted outline; "" when the person said nothing in it."""
     lines, tools, spoke = [], [], False
     with path.open(encoding="utf-8", errors="replace") as rows:
@@ -168,7 +181,7 @@ def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> t
         kept, newest = kept + 1, max(newest, path.stat().st_mtime)
         project = projects.setdefault(str(path.parent), chr(ord("A") + len(projects) % 26) + (str(len(projects) // 26) if len(projects) > 25 else ""))
         entry = f"## Session {kept}, project {project}, {time.strftime('%Y-%m-%d', time.localtime(path.stat().st_mtime))}\n\n{text}\n\n"
-        if len(sheet) + len(entry) > 30_000:
+        if len(sheet) + len(entry) > 16_000:            # the read verb shows 20,000 characters of a file
             flush()
         sheet += entry
     flush()
@@ -188,12 +201,13 @@ they asked for, what the agent said, which tools it used. They are redacted and 
 work this person does again and again and build a procedure for each, so that next time it is one run. At most {most}; fewer, and good, beats more.
 
 {before}How:
-1. Read every digest file (`read`). When you may delegate, hand each file to a sub-agent on the small model to report the kinds of work that recur in it.
+1. Read every digest file (`read`; each fits in one read, and the shell verb is off). When you may delegate, hand each file to a sub-agent on the small model to report the kinds of work that recur in it.
 2. Choose what recurs across sessions and would be the same steps each time. Skip one-off work, and skip anything the catalog already does (`search`).
 3. For each, build it with `build_procedure` (on the builder model when there is one): `out` is a folder named for it, `documents` is "".
    Its pauses that ask a person are yours to answer from the digests; where they do not say, choose the plain, safe option.
 4. Try it: `run` the folder with small made-up inputs. Fix what fails, and try again. A procedure that never reached `done` is not published.
-5. Write `README.md` in its folder (below), then `publish` the folder.
+5. Write `README.md` in its folder (below), then `publish` the folder. A publish that comes back refused means a file in the folder holds
+   something shaped like a key or password: take it out and publish again; if you cannot find it, leave the procedure unpublished and say so.
 6. `finish`. The note says what you built and why, what you tried and dropped, and ends with one line exactly like
    `PROFILE: name | one line about this person's work` where name is one lower-case word, a name with some edge to it for an ape that does this work.
 

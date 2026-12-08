@@ -79,6 +79,13 @@ def test_dawn_allows_trying_and_publishing_its_own_clean_folders_and_nothing_els
     assert not allow({"verb": "run", "args": {"procedure": "missing"}}) and allow.published == ["good"]
 
 
+def test_honest_code_is_not_mistaken_for_a_leak():
+    for fine in ("Credentials: none.", "token = args.token", "password = os.environ['DB_PASSWORD']", "api_key: str = \"\"", "auth = None  # no secret here"):
+        assert not dawn.leaks(fine), fine
+    for leak in ('password = "hunter2hunter2"', "api_key=Zx9kQ2mLp0aa", f"key {KEY}", "see https://u:p4ss@h.test/"):
+        assert dawn.leaks(leak), leak
+
+
 def test_the_note_names_the_profile_and_time_runs_out():
     assert dawn.named("Built two.\nPROFILE: koba | Ships data pipelines and argues with CI.") == ("koba", "Ships data pipelines and argues with CI.")
     assert dawn.named("no such line") == ("", "") and dawn.named("PROFILE: Not Valid | x") == ("", "")
