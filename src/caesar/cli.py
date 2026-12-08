@@ -656,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--console", action="store_true", help="open the aip console on the profile in the browser: every run, step by step; and stop")
     parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex, caesar (this profile's own past runs) or a path; "
                         "EFFORT is taste, lunch, afternoon or overnight. With neither, it asks")
+    parser.add_argument("--backup", nargs="?", const="", metavar="DIR", help="copy the profile's procedures and runs out to plain files, and stop")
+    parser.add_argument("--restore", metavar="DIR", help="publish a backup's procedures to the profile, and stop")
     parser.add_argument("--default", metavar="NAME", help="make this profile the default, and stop")
     parser.add_argument("--rename", metavar="NEW", help="give the profile in use (or --profile NAME) another name, and stop")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
@@ -726,6 +728,17 @@ def main(argv: list[str] | None = None) -> int:
             profiles.ensure(profile, lambda t: say(ERR, (t, "dim")))
             if args.console:
                 return show_console(profile)
+            if args.backup is not None:
+                folder, written, runs = profiles.backup(profile, Path(args.backup).expanduser() if args.backup else None)
+                say(OUT, f"caesar: {len(written)} procedure(s) and ", "the runs" if runs else ("NOT the runs (the export failed)", "bold red"), " of profile ",
+                    (profile.name, f"bold {ACCENT}"), " copied to ", (str(folder), "cyan"))
+                say(OUT, (f"  put the procedures back on a profile with: caesar --restore {folder}", "dim"))
+                return 0
+            if args.restore:
+                for line in profiles.restore(profile, Path(args.restore).expanduser()):
+                    say(OUT, "  " + line)
+                say(OUT, ("  runs are not put back; runs.rl in the backup stays a file to read", "dim"))
+                return 0
             if args.profile or not os.environ.get("AIP_SERVER"):
                 os.environ["AIP_SERVER"] = profile.server    # aip, and the scripts a run starts, record here
             config.console = profile.console or None

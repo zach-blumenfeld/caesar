@@ -62,6 +62,11 @@ default (`caesar --default NAME` changes it, `caesar --rename NEW` renames the o
 and `/console` opens the aip console on the one in use. Caesar starts a profile's server, and its
 container, when they are not running, and leaves them running; `caesar --stop` stops them.
 
+`caesar --backup` copies a profile's memory out to plain files under
+`~/.local/share/caesar/backups/`: each published procedure as its program folder, and every run
+as one Relate file. `caesar --restore DIR` publishes those procedures to a profile; runs are not
+put back.
+
 Profiles are in `~/.config/caesar/profiles.toml`, which caesar writes. What one needs on this
 machine (its server's configuration, log, and the file store) is under
 `~/.local/share/caesar/profiles/NAME/`. Moving a profile's memory from one kind to another is

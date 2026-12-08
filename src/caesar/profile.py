@@ -322,6 +322,37 @@ def publish_caesar(profile: Profile, folder: Path) -> str:
     return (done.stdout or done.stderr).strip().splitlines()[-1] if (done.stdout or done.stderr).strip() else ""
 
 
+def backup(profile: Profile, folder: Path | None = None) -> tuple[Path, list[str], bool]:
+    """Copy the profile's memory out to plain files: every published procedure as its program
+    folder (`procedures/<name>/`) and every run, with the procedure it ran, as one Relate file
+    (`runs.rl`). The folder, the procedures written, and whether the runs were."""
+    folder = folder or data_home().parent / "backups" / f"{profile.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    (folder / "procedures").mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "AIP_SERVER": profile.server}
+    listed = subprocess.run(aip_command() + ["list", "--json"], capture_output=True, text=True, timeout=120, env=env)
+    if listed.returncode != 0:
+        raise ProfileError(f"the catalog could not be listed: {listed.stderr.strip()[-300:]}")
+    rows = json.loads(listed.stdout or "[]")
+    rows = rows.get("procedures", rows) if isinstance(rows, dict) else rows
+    names = sorted({str(row["name"]) for row in rows if isinstance(row, dict) and row.get("name")})
+    written = [name for name in names if subprocess.run(aip_command() + ["get", name, "--out", str(folder / "procedures" / name), "--force"],
+                                                         capture_output=True, timeout=120, env=env).returncode == 0]
+    runs = subprocess.run(aip_command() + ["export", "runs", "-o", str(folder / "runs.rl"), "--force"], capture_output=True, timeout=900, env=env)
+    return folder, written, runs.returncode == 0
+
+
+def restore(profile: Profile, folder: Path) -> list[str]:
+    """Publish a backup's procedures to the profile. What `aip publish` said of each. Runs are
+    not put back: `runs.rl` stays a file to read."""
+    env = {**os.environ, "AIP_SERVER": profile.server}
+    said = []
+    for source in sorted((folder / "procedures").iterdir()) if (folder / "procedures").is_dir() else []:
+        if (source / "procedure.aip").is_file():
+            done = subprocess.run(aip_command() + ["publish", str(source)], capture_output=True, text=True, timeout=180, env=env)
+            said.append(((done.stdout or done.stderr).strip().splitlines() or [source.name + ": nothing said"])[-1])
+    return said
+
+
 def open_console(profile: Profile, say=lambda text: None) -> str:
     """The URL of a console on the profile's server, starting one (with npx) when none is open."""
     if profile.console and listening(int(profile.console.rsplit(":", 1)[1].strip("/"))):

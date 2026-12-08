@@ -36,9 +36,11 @@ ROLES = [
 ]
 
 MEMORY = [
-    ("relate", "A file on this machine", "Nothing to install or keep running. One file, one writer: fine for one person on one machine. No Neo4j Browser."),
+    ("relate", "A file on this machine (Relate)", "Relate is a graph database that lives in one file. Nothing to install or keep running, and the file is easy "
+                                                   "to copy or back up. One writer at a time, so one person on one machine. No Neo4j Browser."),
     ("neo4j", "A database on this machine (Neo4j in a container)", "Real Neo4j: open it in Neo4j Browser, query it, room to grow. Needs Docker or Podman running. Caesar sets it up."),
-    ("aura", "A managed database (Neo4j Aura)", "Neo4j hosts it. Past the free tier it costs money. Several machines and people can share one memory."),
+    ("aura", "A managed database (Neo4j Aura)", "Neo4j runs it for you, so several machines and people can share one memory. The free instance is for trying it: "
+                                                "it is small, pauses when nothing is written for a few days and is deleted if left paused. Real use means a paid tier."),
     ("server", "An AIP server that already exists", "Yours or your team's, already running. You give the URL; caesar starts nothing."),
 ]
 
@@ -191,7 +193,8 @@ def choose_memory(ask, tell) -> tuple[str, dict]:
     """Step two. The kind of memory and what it needs from the person."""
     tell("\n2 of 3  Memory", "bold accent")
     tell("  Caesar keeps two things: the procedures it knows, and a record of every run. Both live in a graph", "dim")
-    tell("  behind an AIP server. Where should that be? You can make another profile somewhere else any time.", "dim")
+    tell("  behind an AIP server. Where should that be? You can make another profile somewhere else any time,", "dim")
+    tell("  and `caesar --backup` copies a profile's procedures and runs out to plain files whichever you pick.", "dim")
     kind = MEMORY[pick(ask, tell, [(m[1], m[2]) for m in MEMORY], 1)][0]
     given = {}
     if kind == "aura":
