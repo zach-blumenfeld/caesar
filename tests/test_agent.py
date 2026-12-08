@@ -307,6 +307,7 @@ def test_the_guard_policy():
              "git branch -D main", "curl https://example.com", "FOO=1 ls", "cat ~/.ssh/id_rsa", "ls; rm x", "sleep 5 &", "cat ~/.config/caesar/config.toml",
              "gh repo delete x", "sed -i s/a/b/ f", "xargs rm", "env", "ls 2> errors.txt", "rm x 2>/dev/null"]
     assert [c for c in free if guard.shell_reason(c)] == []
+    assert guard.shell_reason("caesar --console") == "" and guard.shell_reason("caesar --console --yes") and guard.shell_reason("caesar --evolve")
     assert [c for c in asked if not guard.shell_reason(c)] == []
     assert guard.reason_of("read", {"path": "notes/a.txt"}) == "" and guard.reason_of("read", {"path": "config/.env.local"})
     assert guard.reason_of("write", {"path": ".git/hooks/pre-commit"}) and guard.reason_of("write", {"path": "src/a.py"}) == ""

@@ -52,7 +52,7 @@ def test_a_model_is_suggested_from_what_the_endpoint_lists():
 
 def test_the_model_step_writes_a_configuration_only_the_person_can_read(monkeypatch):
     monkeypatch.setattr(setup, "models_at", lambda url, key: ["big-opus", "mid-sonnet", "wee-haiku"])
-    ask, tell, said, left = scripted(["1", "sk-test", "", "sonnet", "nope", "", ""])
+    ask, tell, said, left = scripted(["1", "sk-test", "", "sonnet", "nope", ""])
     tables = setup.choose_models(ask, tell)
     setup.write_models(tables)
     assert not left and any("not in the list" in line for line in said)
@@ -66,14 +66,25 @@ def test_the_model_step_writes_a_configuration_only_the_person_can_read(monkeypa
 
 def test_the_walk_through_makes_a_profile_on_a_file_and_its_server_answers(monkeypatch):
     monkeypatch.setattr(setup, "choose_models", lambda ask, tell: None)
-    ask, tell, said, left = scripted(["1", "", "Koba", "the first one"])  # a file; bare; name; about
+    monkeypatch.setattr(setup, "decision_there", lambda: "")
+    ask, tell, said, left = scripted(["d-key", "", "1", "", "Koba", "the first one"])  # decision key, its URL; a file; bare; name; about
     made = setup.walk(ask, tell, Path(setup.__file__).parent / "procedures" / "caesar")
     try:
         assert not left and made.name == "koba" and made.memory == "relate" and made.about == "the first one"
         assert profiles.answers(made.server) and profiles.read()[1] == "koba"
         assert oct((made.home / "server.toml").stat().st_mode)[-3:] == "600"
         assert any("caesar@1" in line for line in said)                   # its own procedure is in the catalog
+        assert load().decision == ("https://api.typesafe.ai", "d-key")
         profiles.ensure(made)                                             # already up: nothing to do
     finally:
         assert "server" in profiles.stop(made)
     assert profiles.wait(lambda: not profiles.answers(made.server), 20)
+
+
+def test_the_decision_model_is_kept_when_the_models_are_set_up_again(monkeypatch):
+    setup.write_models({"general": {"uri": "http://m/v1", "name": "one", "key": "k", "use": "u"}})
+    setup.write_decision({"url": "https://decide.test", "key": "d1"})
+    setup.write_decision({"url": "https://decide.test", "key": "d2"})     # again: in place, not twice
+    assert load().decision == ("https://decide.test", "d2") and load().models["general"].model == "one"
+    ask, tell, said, left = scripted([""])
+    assert setup.choose_decision(ask, tell, setup.decision_there()) is None and any("configured already" in line for line in said)

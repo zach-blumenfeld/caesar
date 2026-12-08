@@ -13,6 +13,7 @@ import os
 import secrets
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 import time
 
@@ -315,7 +316,7 @@ HELP = """\
           `/history all` lists the sessions; `/history SESSION` shows another one
 /profile  the profile you are on, and the others
 /setup    the walk-through again: models, memory, a new profile
-/console  open the console on this profile: every run, step by step, in the browser
+/console  open the console in the browser: every run on this profile, step by step (or ask caesar to; outside: caesar --console)
 /evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
 /dawn     (not built yet) build procedures from your past work, unattended
 /init     write a commented configuration file to edit by hand, if there is none
@@ -489,6 +490,19 @@ def show_profiles(current: profiles.Profile | None) -> None:
     say(OUT, ("run on another: caesar --profile NAME    make one: /setup", "dim"))
 
 
+def show_console(profile: profiles.Profile) -> int:
+    """Open the console on the profile's server in the browser, starting one when none is up."""
+    try:
+        url = profiles.open_console(profile, lambda t: say(ERR, (t, "dim")))
+    except profiles.ProfileError as exc:
+        problem(str(exc), OUT)
+        return 1
+    say(OUT, "console: ", (url, "cyan"), ("   every run on profile " + profile.name + ", step by step", "dim"))
+    if os.environ.get("CAESAR_BROWSER") != "0":
+        webbrowser.open(url)
+    return 0
+
+
 def command(text: str, models, session: str = "", console_url: str | None = None, profile: profiles.Profile | None = None) -> bool:
     """Carry out one slash command of the prompt loop; False when it is to leave."""
     name = text.split()[0]
@@ -517,10 +531,7 @@ def command(text: str, models, session: str = "", console_url: str | None = None
         if profile is None:
             problem("there is no profile to open a console on; /setup makes one", OUT)
         else:
-            try:
-                say(OUT, "console: ", (profiles.open_console(profile, lambda t: say(ERR, (t, "dim"))), "cyan"))
-            except profiles.ProfileError as exc:
-                problem(str(exc), OUT)
+            show_console(profile)
     elif name == "/dawn":
         say(OUT, ("dawn is not built yet. ", "bold"), ("It will read what you have done (Claude or Codex sessions, a folder), build and test "
             "procedures from it unattended, and publish them to this profile; run again, it picks up where it stopped.", "dim"))
@@ -544,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", action="store_true", help="show the configured models and the decision model, and stop")
     parser.add_argument("--history", nargs="?", const="all", metavar="SESSION", help="show what a session did, sub-agents included, and stop; with no session, list the sessions")
     parser.add_argument("--profile", metavar="NAME", help="the profile to run on (default: the default profile, or CAESAR_PROFILE)")
+    parser.add_argument("--console", action="store_true", help="open the aip console on the profile in the browser: every run, step by step; and stop")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
     parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
     parser.add_argument("--stop", action="store_true", help="stop the server (and container) caesar started for the profile, and stop")
@@ -558,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         write_config()
         return 0
     os.environ["CAESAR_SELF"] = str(PROCEDURE)           # the procedure's scripts read these
+    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")   # `caesar` itself, for a shell verb
     os.environ["CAESAR_EVOLVE"] = "1" if args.evolve else "0"
     look()
     if args.no_shell:
@@ -574,6 +587,9 @@ def main(argv: list[str] | None = None) -> int:
             stopped = profiles.stop(profile) if profile and profile.managed else []
             say(OUT, "caesar: stopped " + ", ".join(stopped) if stopped else "caesar: nothing of caesar's was running for this profile")
             return 0
+        if args.console and profile is None:
+            problem("there is no profile to open a console on; `caesar --setup` makes one")
+            return 1
         if args.setup or (profile is None and not args.task and interactive and not args.history and not args.models):
             if not interactive:
                 problem("the walk-through needs a terminal")
@@ -585,7 +601,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             config = load()
         if profile is not None:
+            os.environ["CAESAR_PROFILE"] = profile.name      # a `caesar` the agent starts is on the same one
             profiles.ensure(profile, lambda t: say(ERR, (t, "dim")))
+            if args.console:
+                return show_console(profile)
             if args.profile or not os.environ.get("AIP_SERVER"):
                 os.environ["AIP_SERVER"] = profile.server    # aip, and the scripts a run starts, record here
             config.console = profile.console or None
@@ -613,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         if not greeted:
             greet()
         say(ERR, ("profile ", "dim"), (profile.name if profile else "none", ACCENT), ("   session ", "dim"), (session, ACCENT),
-            ("  (carried on)" if args.session else "  (new)", "dim"))
+            ("  (carried on)" if args.session else "  (new)", "dim"), ("   /console shows every run", "dim"))
     read = line_reader()
     while True:                                          # a prompt loop: one session, each line a task, a reply or a /command
         try:

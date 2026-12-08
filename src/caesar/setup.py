@@ -128,14 +128,46 @@ def choose_models(ask, tell) -> dict | None:
             tell("  " + ("  ".join(near[:30]) if near else "not in the list; type one of the listed names" if ids else "type the model's name"),
                  "yellow" if not near else "dim")
         tables[name] = {"uri": url, "name": typed, "key": key, "use": use}
+    return tables
+
+
+def choose_decision(ask, tell, have: str = "") -> dict | None:
+    """The end of step one: the decision model. Its table, or None to leave things as they are.
+    `have` says where one is already configured."""
     tell("\n  Decision model", "bold")
     tell("  Some procedures have a step that is a judgement call with a confidence (yes/no, pick one). Those are not", "dim")
-    tell("  asked of a chat model but of a decision model: an endpoint with the TypeSafe API (https://api.typesafe.ai).", "dim")
-    tell("  No key, no problem: only procedures with such a step will stop and say so.", "dim")
-    decision = ask("  TypeSafe API key, or Enter to skip (typing is hidden): ", True).strip()
-    if decision:
-        tables["decision"] = {"url": "https://api.typesafe.ai", "key": decision}
-    return tables
+    tell("  asked of a chat model but of a decision model: an endpoint with the TypeSafe API. It is a service with a", "dim")
+    tell("  URL and a key; there is no model name to pick.", "dim")
+    if have:
+        tell(f"  One is configured already ({have}). Enter keeps it.", "green")
+    else:
+        tell("  No key, no problem: only procedures with such a step will stop and say so.", "dim")
+    key = ask(f"  TypeSafe API key, or Enter to {'keep it' if have else 'skip'} (typing is hidden): ", True).strip()
+    if not key:
+        return None
+    url = ask("  its URL [https://api.typesafe.ai]: ").strip() or "https://api.typesafe.ai"
+    return {"url": url, "key": key}
+
+
+def decision_there() -> str:
+    """Where a decision model is configured already, or ""."""
+    if config_path().is_file() and load().decision:
+        return str(config_path())
+    try:
+        from aip import Client
+        return "aip config" if getattr(Client().settings, "decision_model_key", None) else ""
+    except Exception:
+        return ""
+
+
+def write_decision(table: dict) -> None:
+    """Put the decision model in the configuration file, in place of one that is there."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = re.sub(r"(?ms)^\[decision\]\n.*?(?=^\[|\Z)", "", path.read_text(encoding="utf-8") if path.is_file() else "")
+    path.touch(mode=0o600)
+    path.chmod(0o600)
+    path.write_text(text.rstrip("\n") + "\n\n[decision]\n" + "".join(f"{k} = {profiles.quoted(v)}\n" for k, v in table.items()), encoding="utf-8")
 
 
 def write_models(tables: dict) -> None:
@@ -147,7 +179,7 @@ def write_models(tables: dict) -> None:
         shutil.copy2(path, path.with_suffix(".toml.bak"))
     lines = ["# Caesar's models. Written by `caesar --setup`; edit it freely, or run that again.", ""]
     for name, table in tables.items():
-        lines.append("[decision]" if name == "decision" else f"[models.{name}]")
+        lines.append(f"[models.{name}]")
         lines += [f"{k} = {profiles.quoted(v)}" for k, v in table.items() if v]
         lines.append("")
     path.touch(mode=0o600)
@@ -199,9 +231,17 @@ def choose_start(ask, tell, taken) -> tuple[str, str]:
 def walk(ask, tell, own_folder=None) -> profiles.Profile:
     """The whole walk-through. The profile it made, which is now the default."""
     tell("\nThree questions and you are in. Ctrl-C leaves; nothing is half-made.", "dim")
+    there = decision_there()
+    kept = load().decision if config_path().is_file() else None
     tables = choose_models(ask, tell)
     if tables:
         write_models(tables)
+        if kept and kept[1]:                             # the file was written afresh: its decision model stays
+            write_decision({"url": kept[0] or "https://api.typesafe.ai", "key": kept[1]})
+    decision = choose_decision(ask, tell, there)
+    if decision:
+        write_decision(decision)
+    if tables or decision:
         tell(f"  written to {config_path()} (only you can read it). Change it there, or run `caesar --setup` again.", "green")
     taken = profiles.read()[0]
     while True:

@@ -66,6 +66,8 @@ def shell_reason(command: str) -> str:
         if not words:
             continue
         name = words[0]
+        if words == ["caesar", "--console"]:              # opens the record of the runs for the person: nothing is changed
+            continue
         if "=" in name or name not in READ_ONLY:
             return f"`{name}` is not one of the read-only commands"
         if name == "find" and FIND_ACTS & set(words):

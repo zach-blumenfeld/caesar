@@ -63,7 +63,9 @@ def yourself() -> str:
     else:
         may = ("Evolve mode is off: writes to this folder are refused. If the task is to change how you work, say what you "
                "would change and ask the person to turn the mode on (`/evolve`, or `caesar --evolve`).")
-    return f"\n\nYou yourself are the procedure `caesar`, in the folder {folder}: procedure.aip, assets/plan.md (this page), references/verbs.md and scripts/. {may}"
+    console = ("\n\nWhen the person asks to see what you did, the runs, the history or the console: the `shell` command "
+               "`caesar --console` opens the console in their browser and prints its address. It is not asked about.")
+    return f"\n\nYou yourself are the procedure `caesar`, in the folder {folder}: procedure.aip, assets/plan.md (this page), references/verbs.md and scripts/. {may}{console}"
 
 
 def main() -> None:
