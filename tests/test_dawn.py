@@ -59,7 +59,7 @@ def test_prepare_writes_lettered_digests_and_the_next_dawn_reads_only_what_is_ne
     assert dawn.record(profile)[0]["built"] == ["weekly_report"]
     brief = dawn.brief(str(source), "taste", 3, 1, ["weekly_report"])
     assert "Nobody is watching" in brief and "weekly_report" in brief and "PROFILE: name |" in brief and "references/README.md" in brief
-    assert "PROFILE:" not in dawn.brief(str(source), "taste", 3, 1, [], naming=False)
+    assert "PROFILE:" not in dawn.brief(str(source), "taste", 3, 1, [], naming=False) and "what the outlines show" in brief
 
 
 def test_dawn_allows_trying_and_publishing_its_own_clean_folders_and_nothing_else(tmp_path):

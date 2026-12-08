@@ -238,7 +238,8 @@ def brief(source: str, effort: str, count: int, sheets: int, earlier: list[str],
     before = (f"Earlier dawns on this profile built: {', '.join(earlier)}. Do not build those again; when the digests show one of them "
               "falling short, change it with `edit_procedure` and publish it with `revise: true`.\n\n") if earlier else ""
     naming_line = (" It ends with one line exactly like\n   `PROFILE: name | one line about this person's work` where name is one lower-case word, "
-                   "a name with some edge to it for an ape that does this work.") if naming else ""
+                   "a name with some edge to it for an ape that does this work.\n   Both come from what the outlines show this person doing, "
+                   "not from the procedures you happened to build, and neither names a person, company or product.") if naming else ""
     return f"""This is dawn. Nobody is watching and nobody will answer: do not finish with a question. You have about {minutes} minutes.
 
 The folder `digests/` holds {sheets} file(s), `001.md` on, outlining {count} of this person's past work sessions ({kind}): what

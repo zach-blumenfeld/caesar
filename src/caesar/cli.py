@@ -569,7 +569,7 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
     try:
         os.chdir(work)                                   # the status lines read paths against the working directory
         caesar = Caesar(timed, Limits(2, 4, agents), workdir=str(work), on_event=None if quiet else progress, uses=uses, approve=approver)
-        code = turn(caesar, first, dawn.brief(source, effort, count, sheets, earlier, naming=profile.name.startswith("dawn-")), session, quiet)
+        code = turn(caesar, first, dawn.brief(source, effort, count, sheets, earlier), session, quiet)
     finally:
         os.chdir(here)
         os.environ.pop("CAESAR_SHELL") if shell is None else os.environ.__setitem__("CAESAR_SHELL", shell)
@@ -581,6 +581,15 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
     if name and profile.name.startswith("dawn-"):
         profiles.rename(profile, name, about)
         say(OUT, "dawn named the new profile ", (profile.name, f"bold {ACCENT}"), (f"  {about}", "dim"))
+    elif name and name != profile.name and profile.name in profiles.read()[0]:    # a profile the person named: theirs to change
+        say(OUT, "from what it read, dawn would call this profile ", (name, f"bold {ACCENT}"), (f"  {about}", "dim"))
+        if asked and sys.stdin.isatty() and ask_terminal(f"  rename {profile.name} to {name} and use that line? [y/N]: ").strip().lower().startswith("y"):
+            profiles.rename(profile, name, about)
+            say(OUT, "this profile is now ", (profile.name, f"bold {ACCENT}"))
+        else:
+            if about and not profile.about:
+                profiles.rename(profile, profile.name, about)
+            say(OUT, ("  keep the name and take it later with: ", "dim"), (f"caesar --rename {name}", f"bold {ACCENT}"))
     say(OUT, (f"dawn published {len(approver.published)} procedure(s) to profile {profile.name}: " + (", ".join(approver.published) or "none"), "bold"),
         ("   their folders: " + str(work), "dim"))
     if switched:
