@@ -58,7 +58,7 @@ The first time `caesar` is started at a terminal it asks three things and then o
    **profile**: a name, a line about it, and that memory.
 
 `caesar --setup` (or `/setup`) asks again and makes another profile; the last one made is the
-default (`caesar --default NAME` changes it). `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
+default (`caesar --default NAME` changes it, `caesar --rename NEW` renames the one in use). `caesar --profile NAME` runs on another, `caesar --profiles` (or `/profile`) lists them,
 and `/console` opens the aip console on the one in use. Caesar starts a profile's server, and its
 container, when they are not running, and leaves them running; `caesar --stop` stops them.
 
@@ -83,7 +83,9 @@ What it may see and do is fixed in `src/caesar/dawn.py`, not left to the prompt:
   an email, an address or a home folder replaced, and projects lettered instead of named.
 - It works in a folder of its own with the shell verb off.
 - In the person's place, the only things allowed are trying and publishing a procedure it built
-  in that folder. A folder holding anything shaped like a secret is not published.
+  in that folder. A folder holding anything shaped like a secret is not published, and neither is
+  one without `references/README.md` and its Provenance section (a file at the folder's top does
+  not travel with a published procedure).
 - Past its time and a quarter more, the models stop answering. What was published stays.
 
 Trying a procedure runs the scripts the model wrote for it, on this machine, unattended.

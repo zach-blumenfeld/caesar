@@ -569,7 +569,7 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
     try:
         os.chdir(work)                                   # the status lines read paths against the working directory
         caesar = Caesar(timed, Limits(2, 4, agents), workdir=str(work), on_event=None if quiet else progress, uses=uses, approve=approver)
-        code = turn(caesar, first, dawn.brief(source, effort, count, sheets, earlier), session, quiet)
+        code = turn(caesar, first, dawn.brief(source, effort, count, sheets, earlier, naming=profile.name.startswith("dawn-")), session, quiet)
     finally:
         os.chdir(here)
         os.environ.pop("CAESAR_SHELL") if shell is None else os.environ.__setitem__("CAESAR_SHELL", shell)
@@ -580,9 +580,7 @@ def run_dawn(profile: profiles.Profile, chats, uses, first: str, quiet: bool = F
     name, about = dawn.named(note)
     if name and profile.name.startswith("dawn-"):
         profiles.rename(profile, name, about)
-        say(OUT, "dawn named this profile ", (profile.name, f"bold {ACCENT}"), (f"  {about}", "dim"))
-    elif about and not profile.about:
-        profiles.rename(profile, profile.name, about)
+        say(OUT, "dawn named the new profile ", (profile.name, f"bold {ACCENT}"), (f"  {about}", "dim"))
     say(OUT, (f"dawn published {len(approver.published)} procedure(s) to profile {profile.name}: " + (", ".join(approver.published) or "none"), "bold"),
         ("   their folders: " + str(work), "dim"))
     if switched:
@@ -650,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dawn", nargs="*", metavar="SOURCE EFFORT", help="build procedures from past work, unattended: SOURCE is claude, codex, caesar (this profile's own past runs) or a path; "
                         "EFFORT is taste, lunch, afternoon or overnight. With neither, it asks")
     parser.add_argument("--default", metavar="NAME", help="make this profile the default, and stop")
+    parser.add_argument("--rename", metavar="NEW", help="give the profile in use (or --profile NAME) another name, and stop")
     parser.add_argument("--profiles", action="store_true", help="list the profiles, and stop")
     parser.add_argument("--setup", action="store_true", help="the walk-through: models, memory, a new profile")
     parser.add_argument("--stop", action="store_true", help="stop the server (and container) caesar started for the profile, and stop")
@@ -691,6 +690,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.stop:
             stopped = profiles.stop(profile) if profile and profile.managed else []
             say(OUT, "caesar: stopped " + ", ".join(stopped) if stopped else "caesar: nothing of caesar's was running for this profile")
+            return 0
+        if args.rename:
+            if profile is None or profile.name not in profiles.read()[0] or not setup.NAME.match(args.rename) or args.rename in profiles.read()[0]:
+                problem("--rename needs a profile of caesar's and a new name of lower-case letters, digits and dashes that is not taken")
+                return 1
+            was = profile.name
+            profiles.rename(profile, args.rename)
+            say(OUT, f"caesar: profile {was} is now ", (profile.name, f"bold {ACCENT}"))
             return 0
         if args.console and profile is None:
             problem("there is no profile to open a console on; `caesar --setup` makes one")

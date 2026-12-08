@@ -228,12 +228,17 @@ def prepare(profile: Profile, source: str, effort: str, since: float = 0.0) -> t
     return work, kept, newest
 
 
-def brief(source: str, effort: str, count: int, sheets: int, earlier: list[str]) -> str:
+README = "references/README.md"       # where a procedure's own account of itself goes: a file at the folder's top is not published with it
+
+
+def brief(source: str, effort: str, count: int, sheets: int, earlier: list[str], naming: bool = True) -> str:
     """The task dawn gives the agent."""
     title, minutes, _, most, _ = EFFORTS[effort]
     kind = SOURCES[source][0] if source in SOURCES else "of this person's earlier sessions with you" if source == OWN else "files the person pointed at"
     before = (f"Earlier dawns on this profile built: {', '.join(earlier)}. Do not build those again; when the digests show one of them "
               "falling short, change it with `edit_procedure` and publish it with `revise: true`.\n\n") if earlier else ""
+    naming_line = (" It ends with one line exactly like\n   `PROFILE: name | one line about this person's work` where name is one lower-case word, "
+                   "a name with some edge to it for an ape that does this work.") if naming else ""
     return f"""This is dawn. Nobody is watching and nobody will answer: do not finish with a question. You have about {minutes} minutes.
 
 The folder `digests/` holds {sheets} file(s), `001.md` on, outlining {count} of this person's past work sessions ({kind}): what
@@ -246,10 +251,11 @@ work this person does again and again and build a procedure for each, so that ne
 3. For each, build it with `build_procedure` (on the builder model when there is one): `out` is a folder named for it, `documents` is "".
    Its pauses that ask a person are yours to answer from the digests; where they do not say, choose the plain, safe option.
 4. Try it: `run` the folder with small made-up inputs. Fix what fails, and try again. A procedure that never reached `done` is not published.
-5. Write `README.md` in its folder (below), then `publish` the folder. A publish that comes back refused means a file in the folder holds
-   something shaped like a key or password: take it out and publish again; if you cannot find it, leave the procedure unpublished and say so.
-6. `finish`. The note says what you built and why, what you tried and dropped, and ends with one line exactly like
-   `PROFILE: name | one line about this person's work` where name is one lower-case word, a name with some edge to it for an ape that does this work.
+5. Write `{README}` in its folder (below), then `publish` the folder. Only files under `references/`, `assets/` and `scripts/` travel
+   with a published procedure, so the README goes there and nowhere else. A publish that comes back refused means either that file is
+   missing or has no Provenance section, or a file in the folder holds something shaped like a key or password: put it right and publish
+   again; if you cannot, leave the procedure unpublished and say so.
+6. `finish`. The note says what you built and why, and what you tried and dropped.{naming_line}
 
 What must never go into a procedure, its prompts, its scripts, its README or your note: a key, password, token or anything like one;
 a person's, company's, customer's or product's name; an email address, host name, internal URL or file path from the digests; figures or
@@ -257,7 +263,7 @@ facts about the person's business; any sentence quoted from a session. A procedu
 needs them. `[removed]` in a digest marks where something was taken out; never guess what it was. If a kind of work cannot be made
 general without such details, do not build it, and say so in the note.
 
-`README.md` for each procedure, written for a stranger on another machine who never saw the sessions: what it does and when to use it;
+`{README}` for each procedure, written for a stranger on another machine who never saw the sessions: what it does and when to use it;
 its inputs with an example of each (made up); how it was tried and what came of it; what it does not handle; and a Provenance section
 saying only this much: that caesar built it at dawn on {time.strftime('%Y-%m-%d')} from the outline of {count} {kind}, that the sessions
 are not part of it and are not quoted, and which recurring kind of work it was distilled from, in general terms."""
@@ -280,6 +286,10 @@ class Approver:
         if verb == "run" and inside:
             return True
         if verb == "publish" and inside:
+            readme = folder / README
+            if not readme.is_file() or "provenance" not in readme.read_text(encoding="utf-8", errors="replace").lower():
+                self.tell(f"  ! not published: {named} has no {README} with a Provenance section", "red")
+                return False
             hits = scan(folder)
             if hits:
                 self.tell(f"  ! not published: {named} holds something shaped like a secret in {', '.join(hits[:4])}", "red")

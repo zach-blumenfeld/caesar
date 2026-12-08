@@ -58,13 +58,20 @@ def test_prepare_writes_lettered_digests_and_the_next_dawn_reads_only_what_is_ne
     dawn.record(profile, {"source": str(source), "until": newest, "built": ["weekly_report"]})
     assert dawn.record(profile)[0]["built"] == ["weekly_report"]
     brief = dawn.brief(str(source), "taste", 3, 1, ["weekly_report"])
-    assert "Nobody is watching" in brief and "weekly_report" in brief and "PROFILE: name |" in brief
+    assert "Nobody is watching" in brief and "weekly_report" in brief and "PROFILE: name |" in brief and "references/README.md" in brief
+    assert "PROFILE:" not in dawn.brief(str(source), "taste", 3, 1, [], naming=False)
 
 
 def test_dawn_allows_trying_and_publishing_its_own_clean_folders_and_nothing_else(tmp_path):
     work = tmp_path / "dawn"
     (work / "good").mkdir(parents=True)
     (work / "good" / "procedure.aip").write_text("Procedure good")
+    (work / "bare").mkdir()
+    (work / "bare" / "procedure.aip").write_text("Procedure bare")
+    (work / "bare" / "README.md").write_text("## Provenance\nat the top of the folder, where it is not published")
+    for name in ("good", "leaky"):
+        (work / name / "references").mkdir(parents=True)
+        (work / name / "references" / "README.md").write_text("# It\n\n## Provenance\nBuilt at dawn.")
     (work / "leaky" / "assets").mkdir(parents=True)
     (work / "leaky" / "procedure.aip").write_text("Procedure leaky")
     (work / "leaky" / "assets" / "prompt.md").write_text(f"call it with {KEY}")
@@ -74,6 +81,7 @@ def test_dawn_allows_trying_and_publishing_its_own_clean_folders_and_nothing_els
     allow = dawn.Approver(work, lambda text, style="": said.append(text))
     assert allow({"verb": "run", "args": {"procedure": "good"}}) and allow({"verb": {"value": "publish"}, "args": {"path": "good"}})
     assert not allow({"verb": "publish", "args": {"path": "leaky"}}) and "shaped like a secret" in said[-1]
+    assert not allow({"verb": "publish", "args": {"path": "bare"}}) and "no references/README.md" in said[-1]
     assert not allow({"verb": "publish", "args": {"path": "../outside"}}) and not allow({"verb": "publish", "args": {"path": "."}})
     assert not allow({"verb": "shell", "args": {"command": "rm -rf x"}}) and not allow({"verb": "read", "args": {"path": ".env"}})
     assert not allow({"verb": "run", "args": {"procedure": "missing"}}) and allow.published == ["good"]
