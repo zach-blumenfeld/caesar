@@ -348,7 +348,7 @@ def test_its_own_procedure_is_changed_only_in_evolve_mode(tmp_path, monkeypatch)
 def test_the_harness_stays_small():
     """The experiment's measure: what is left outside the procedure. Raise this only on purpose."""
     lines = [line for line in inspect.getsource(Harness).splitlines() if line.strip() and not line.strip().startswith(("#", '"""'))]
-    assert len(lines) <= 60, f"the harness is {len(lines)} lines"
+    assert len(lines) <= 66, f"the harness is {len(lines)} lines"      # 60 until background sub-agents (2026-12-08)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the sandbox is macOS's")
@@ -375,3 +375,43 @@ def test_what_the_procedure_runs_is_sandboxed(tmp_path, monkeypatch):
         stray.unlink(missing_ok=True)
     assert "inside" in note["stdout"] and (tmp_path / "work" / "made.txt").read_text().strip() == "inside"
     assert not existed and "very-secret" not in note["stdout"] and "not permitted" in note["stderr"] and "sandbox" in note
+
+
+def test_a_background_sub_task_is_not_waited_for_and_cannot_be_given_permission():
+    """`"background": true` starts the agent and goes on; its report is kept for a later message."""
+    import time as clock
+
+    release = threading.Event()
+
+    def moves(task, trail, outcome):
+        if task == "the slow part":
+            release.wait(10)
+            return finish("slow part done")
+        if not outcome:
+            return {"verb": "delegate", "subtasks": [{"task": "the slow part", "model": "", "background": True}]}
+        return finish(json.loads(outcome)["reports"][0]["report"])
+
+    caesar = Caesar(Model(moves), Limits())
+    note = caesar.ask("start it and carry on", "s1").result["note"]
+    assert "started in the background as s1.bg1" in note and caesar.background[0]["report"] is None
+    release.set()
+    until = clock.monotonic() + 10
+    while caesar.background[0]["report"] is None and clock.monotonic() < until:
+        clock.sleep(0.05)
+    assert caesar.background[0] == {"session": "s1.bg1", "task": "the slow part", "report": "slow part done"}
+
+    from caesar.cli import Asker
+    assert Asker(yes=True)({"verb": "shell", "args": {"command": "rm x"}, "session": "s1.bg1"}) is False
+
+
+def test_the_web_verbs_read_only_public_pages():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("act", PROCEDURE / "scripts" / "act.py")
+    act = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(act)
+    for url in ("http://localhost:7474/", "http://127.0.0.1:8000/catalog", "file:///etc/passwd", "ftp://example.com/x", "http://192.168.1.1/"):
+        assert act.fetch({"url": url})["status"] == "refused", url
+    title, text = act.text_of("<html><head><title>A &amp; B</title><style>p{}</style></head><body><script>steal()</script><h1>Hi</h1><p>one<br>two</p></body></html>")
+    assert title == "A & B" and "steal" not in text and text.splitlines() == ["Hi", "one", "two"]
+    assert act.web_search({"query": ""})["status"] == "refused"

@@ -53,6 +53,8 @@ the ones that may fit the task, best first, and this session's runs.
   prompt asks, from its state and its references, and `resume` the run with the answers, exactly
   the keys of each task's `answer_with`. When the outcome says the answer was refused, read why
   and resume again.
+- **The web is `web_search` and `fetch`**, for what is not on this machine and may have changed: look it up rather
+  than answer from memory, and say where a claim came from.
 - **By hand when none fits.** `shell` runs one command in the working directory; `read` and
   `write` take a file under it. Look before you change anything, one step at a time, and check
   what you did.

@@ -4,7 +4,7 @@ An experiment: how little harness does an agent need when everything else is an
 [AIP](https://github.com/zach-blumenfeld/aip) procedure?
 
 A harness usually owns the agent's loop, its tools, its planning prompt, its context management
-and its sub-agents. Here the harness is one class of about fifty lines (`src/caesar/agent.py`).
+and its sub-agents. Here the harness is one class of about sixty lines (`src/caesar/agent.py`).
 It does two things: it has a chat model answer each pause of one procedure, and it answers a
 pause at a step named `subagent` by starting a fresh agent, within limits. The rest is the
 `caesar` procedure in `src/caesar/procedures/caesar/`, which the AIP runtime runs and records.
@@ -20,7 +20,7 @@ pause at a step named `subagent` by starting a fresh agent, within limits. The r
 | Starting sub-agents, depth and fan-out | the harness (`Caesar.delegate`, `Limits`) |
 | The record of what happened | the AIP run record, one per agent |
 
-`tests/test_agent.py` fails if the harness class grows past 60 lines, so the size of what is
+`tests/test_agent.py` fails if the harness class grows past 66 lines, so the size of what is
 left outside the procedure stays a number.
 
 ## Use it

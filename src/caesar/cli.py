@@ -128,7 +128,8 @@ def progress(event: dict) -> None:
         say(ERR, indent, ("report ", "green"), (event["session"], "dim"), ": " + " ".join(event["report"].split())[:100])
 
 
-SHOWN = {"shell": "command", "read": "path", "write": "path", "run": "procedure", "search": "query", "resume": "run_id", "publish": "path"}
+SHOWN = {"shell": "command", "read": "path", "write": "path", "run": "procedure", "search": "query", "resume": "run_id", "publish": "path",
+         "fetch": "url", "web_search": "query"}
 
 
 PHASE = {"text": ""}                 # what the turn is in the middle of, for the spinner: building, publishing
@@ -193,6 +194,9 @@ class Asker:
         verb = verb.get("value") if isinstance(verb, dict) else verb
         args = asked.get("args") if isinstance(asked.get("args"), dict) else {}
         what = str(args.get(SHOWN.get(str(verb), "")) or json.dumps(args, ensure_ascii=False))
+        if ".bg" in str(asked.get("session")):          # a background agent has nobody to ask, whatever --yes says
+            say(ERR, ("  ! ", "yellow"), (str(verb), f"bold {ACCENT}"), " " + show.one_line(what, 100), ("  not allowed in the background", "yellow"))
+            return False
         if self.yes:
             return True
         if not (sys.stdin.isatty() and ERR.is_terminal):
@@ -222,6 +226,11 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     """One task or one reply: print the note, and on stderr what it took. On a terminal the note
     is rendered as Markdown, its code highlighted; piped, it is the note's own text."""
     began, PHASE["text"], PHASE["linked"] = time.monotonic(), "", False
+    for job in [j for j in caesar.background if j["report"] is not None and not j.get("told")]:    # what finished in the background goes in with this message
+        job["told"] = True
+        text = f"[The background agent {job['session']}, asked to: {show.one_line(job['task'], 200)}\nreported: {job['report']}]\n\n{text}"
+        if not quiet:
+            say(ERR, ("  + ", "green"), ("background ", "green"), (job["session"], "dim"), " is in; caesar has its report with this message")
     working = ERR.status("working, Ctrl-C stops", spinner="dots") if ERR.is_terminal and not quiet else contextlib.nullcontext()
     if isinstance(caesar.approve, Asker):
         caesar.approve.spinner = working if ERR.is_terminal and not quiet else None
@@ -259,7 +268,7 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     return 0 if isinstance(result, Done) else 1
 
 
-COMMANDS = ("/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
+COMMANDS = ("/bg", "/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
 
 
 def line_reader():
@@ -275,6 +284,7 @@ def line_reader():
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.lexers import Lexer
     from prompt_toolkit.output import ColorDepth
+    from prompt_toolkit.patch_stdout import patch_stdout
     from prompt_toolkit.styles import Style
 
     class Slash(Lexer):
@@ -307,7 +317,8 @@ def line_reader():
     def read() -> str:
         style = Style.from_dict({"prompt": f"bold {ACCENT}", "command": f"bold {ACCENT}", "unknown": "bold #d0342c underline",
                                  "argument": "#8a8a8a", "bottom-toolbar": "noreverse #8a8a8a"})
-        return session.prompt([("class:prompt", words())], style=style)
+        with patch_stdout(raw=True):                     # a background agent's lines land above the prompt, not in it
+            return session.prompt([("class:prompt", words())], style=style)
 
     return read
 
@@ -320,6 +331,7 @@ HELP = """\
           `/history all` lists the sessions; `/history SESSION` shows another one
 /profile  the profile you are on, and the others
 /setup    the walk-through again: models, memory, a new profile
+/bg       what caesar is doing in the background, and what has come back
 /console  open the console in the browser: every run on this profile, step by step (or ask caesar to; outside: caesar --console)
 /evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
 /dawn     build procedures from your past work (Claude or Codex sessions, a folder), unattended; again later, it goes on from there
@@ -617,6 +629,15 @@ def command(text: str, models, session: str = "", console_url: str | None = None
             greet()
         else:
             say(OUT, "evolve mode is ", ("off", "bold"), (": caesar's own procedure is closed to it again", "dim"))
+    elif name == "/bg":
+        jobs = DAWN.get("background", lambda: [])()
+        for job in jobs:
+            say(OUT, (job["session"], f"bold {ACCENT}"), ("  done" if job["report"] is not None else "  working", "green" if job["report"] is not None else "yellow"),
+                "  " + show.one_line(job["task"], 90))
+            if job["report"] is not None:
+                say(OUT, ("    " + show.one_line(job["report"], 600), "dim"))
+        if not jobs:
+            say(OUT, "caesar: nothing has been started in the background; ask caesar to do something while you talk")
     elif name == "/profile":
         show_profiles(profile)
     elif name == "/setup":
@@ -760,6 +781,7 @@ def main(argv: list[str] | None = None) -> int:
     caesar = Caesar(chats, Limits(args.depth, args.fanout, args.agents), workdir=args.workdir,
                     on_event=None if args.quiet else progress, uses=uses, approve=Asker(args.yes))
     PHASE["console"] = config.console or ""
+    DAWN["background"] = lambda: caesar.background
     DAWN["run"] = lambda p, source="", effort="": run_dawn(p, chats, uses, first, args.quiet, source, effort)
     if profile is not None and (args.dawn is not None or getattr(profile, "dawn", False)):
         given = (args.dawn or []) + ["", ""]

@@ -45,6 +45,7 @@ class Caesar:
         self.on_event = on_event or (lambda event: None)
         self.approve = approve or (lambda asked: False)  # asked: the verb, its args, the reason, the session; no one to ask is no
         self.started, self.lock = 0, threading.Lock()    # sub-agents started by the `ask` under way
+        self.background: list[dict] = []                 # sub-agents not waited for: session, task, and report once done
         self.gave_up: str | None = None                  # why the first agent's run was left paused, else None
 
     def ask(self, text: str, session: str, earlier: str = "", model: str = GENERAL):
@@ -77,14 +78,22 @@ class Caesar:
             asked = task.state.get("subtask") if isinstance(task.state.get("subtask"), dict) else {}
             text, wanted = asked.get("task") or task.prompt, asked.get("model") or model
             key, began = next(iter(task.answer_with)), time.monotonic()
-            report = self.refusal(place, depth, wanted)
-            if report is None:
+            report, name = self.refusal(place, depth, wanted), f"{session}.{'bg' if asked.get('background') else ''}{place + 1}"
+
+            def work(job=None):
                 try:
-                    r, why = self.agent(text, f"{session}.{place + 1}", depth + 1, wanted)
-                    report = str(r.result.get("note") or "") if isinstance(r, Done) else f"not finished: {why}"
+                    r, why = self.agent(text, name, depth + 1, wanted)
+                    said = str(r.result.get("note") or "") if isinstance(r, Done) else f"not finished: {why}"
                 except Exception as exc:                 # a sub-agent that fails reports it; its parent goes on
-                    report = f"failed: {exc}"
-            self.on_event({"event": "report", "session": f"{session}.{place + 1}", "depth": depth + 1, "report": report})
+                    said = f"failed: {exc}"
+                self.on_event({"event": "report", "session": name, "depth": depth + 1, "report": said})
+                return said if job is None else job.update(report=said)
+            if report is None and asked.get("background"):   # started and not waited for: its report comes with a later message
+                self.background.append(job := {"session": name, "task": text, "report": None})
+                threading.Thread(target=work, args=(job,), daemon=True).start()
+                report = f"started in the background as {name}; its report will reach you with a later message from the person"
+            elif report is None:
+                report = work()
             return str(task.index), {key: report}, {"seconds": round(time.monotonic() - began, 3)}
         with ThreadPoolExecutor(max_workers=max(1, self.limits.fanout)) as pool:
             done = list(pool.map(one, enumerate(paused.tasks)))
