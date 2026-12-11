@@ -6,7 +6,7 @@ bad number or a store that cannot be opened: each is reported in `confirmation` 
 
 All storage is in memory_store.py beside this file; this is only the routing and the wording.
 What it touches: the store file alone, the path in the CAESAR_MEMORY environment variable when
-set, else ~/.local/share/caesar/memory.rl (outside the working directory; its parent folder is
+set, else ~/.local/share/caesar/memory/memory.rl (outside the working directory; its parent folder is
 made when missing). No network, no credentials.
 """
 

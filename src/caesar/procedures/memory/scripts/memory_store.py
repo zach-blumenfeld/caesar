@@ -5,7 +5,7 @@ it into its own scripts/ folder (or call it) to recall the memories at its start
 standard library and `relate` (the `relate-db` package AIP already runs on), nothing else.
 
 What it touches: one file, the path in the CAESAR_MEMORY environment variable when that is set,
-else ~/.local/share/caesar/memory.rl, which is OUTSIDE the working directory; its parent folder
+else ~/.local/share/caesar/memory/memory.rl, which is OUTSIDE the working directory; its parent folder
 is made when missing. Each memory is a `(:Memory {id, text, added})` node. No network, no
 credentials, no other file.
 
@@ -36,8 +36,8 @@ CAP = 4_000      # characters of memory an agent is shown on one turn
 
 
 def path() -> Path:
-    """The store file: $CAESAR_MEMORY when set, else ~/.local/share/caesar/memory.rl."""
-    return Path(os.environ.get('CAESAR_MEMORY') or Path.home() / '.local' / 'share' / 'caesar' / 'memory.rl')
+    """The store file: $CAESAR_MEMORY when set, else ~/.local/share/caesar/memory/memory.rl."""
+    return Path(os.environ.get('CAESAR_MEMORY') or Path.home() / '.local' / 'share' / 'caesar' / 'memory' / 'memory.rl')
 
 
 def connect():

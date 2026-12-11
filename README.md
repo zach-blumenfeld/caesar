@@ -123,7 +123,7 @@ dawn's folders) is under `~/.local/share/caesar/profiles/NAME/`; backups go to
 The rules and preferences you want kept between sessions (where you work, how you like things
 written) are an AIP procedure, `memory`, not part of caesar's loop. It keeps them in one local
 Relate file (Neo4j's embedded Cypher database, the engine AIP already runs on):
-`~/.local/share/caesar/memory.rl`, or the path in `$CAESAR_MEMORY`. It is free, stays on this
+`~/.local/share/caesar/memory/memory.rl`, or the path in `$CAESAR_MEMORY`. It is free, stays on this
 machine, and adds no dependency: `relate-db` already comes with AIP. Each item is a
 `(:Memory {id, text, added})` node, and ids keep counting after a forget.
 

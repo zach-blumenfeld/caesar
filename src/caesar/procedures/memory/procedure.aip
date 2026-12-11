@@ -13,7 +13,7 @@ Start "The action to carry out on the memory store, and the text it works on." {
   Next_Step act
 }
 
-Execute act "Carry out the action on the store file (the CAESAR_MEMORY path, else ~/.local/share/caesar/memory.rl) and say what was done." {
+Execute act "Carry out the action on the store file (the CAESAR_MEMORY path, else ~/.local/share/caesar/memory/memory.rl) and say what was done." {
   Read action, text
   Run_Script scripts/memory_step.py
   Produce memories: string

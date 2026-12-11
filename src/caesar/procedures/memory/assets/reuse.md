@@ -2,7 +2,7 @@
 
 All the Relate code is in `scripts/memory_store.py`: the standard library plus `relate` (the
 `relate-db` package AIP already runs on), no other import. The store is one file: the path in the
-`CAESAR_MEMORY` environment variable when it is set, else `~/.local/share/caesar/memory.rl`. Each
+`CAESAR_MEMORY` environment variable when it is set, else `~/.local/share/caesar/memory/memory.rl`. Each
 memory is a `(:Memory {id, text, added})` node.
 
 ## The actions

@@ -28,7 +28,7 @@ from pathlib import Path
 
 HOME = Path.home()
 WRITABLE = ["/private/tmp", "/tmp", "/private/var/folders", "/dev", HOME / ".aip", HOME / ".cache", HOME / "Library" / "Caches", HOME / ".npm",
-            HOME / ".local" / "share" / "uv", HOME / ".local" / "share" / "aip"]
+            HOME / ".local" / "share" / "uv", HOME / ".local" / "share" / "aip", HOME / ".local" / "share" / "caesar" / "memory"]
 UNREADABLE = [HOME / ".aws", HOME / ".gnupg", HOME / ".kube", HOME / ".netrc", HOME / ".docker", HOME / "Library" / "Keychains",
               HOME / ".config" / "gh", HOME / ".claude", HOME / ".codex", HOME / ".npmrc", HOME / ".pypirc"]
 STATE = {"on": False}
