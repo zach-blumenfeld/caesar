@@ -405,7 +405,7 @@ def greet() -> None:
     width = max(map(len, rows)) + 4
     labels = {i: (line, f"bold {ACCENT}") for i, line in enumerate(WORDMARK)}
     labels.update({4: ("CAESAR IS EVOLVING", f"bold {ACCENT}"), 5: ("it may rewrite itself. it asks first.", "dim"), 6: ("/evolve again to stand down", "dim")}
-                  if evolving() else {4: ("the coding agent that learns how you work", "dim"), 5: ("and rebuilds itself to match", "dim"), 6: ("a task, or /help", "dim")})
+                  if evolving() else {4: ("the coding agent that learns how you work", "dim"), 5: ("and rebuilds itself to match", "dim"), 6: ("type a task, or / for commands", "dim"), 7: ("a ~60-line harness; the rest is AIP procedures you can edit", "dim")})
     for i, row in enumerate(rows):
         shade = "#%02x%02x%02x" % tuple(round(a + (b - a) * i / (len(rows) - 1)) for a, b in zip(TOP, BOTTOM))
         say(ERR, (row.ljust(width), "bold " + shade), labels.get(i, ""))
