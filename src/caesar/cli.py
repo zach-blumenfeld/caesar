@@ -369,6 +369,14 @@ MASCOT_EVOLVE = r'''
 '''
 
 
+WORDMARK = r'''
+  ___   _   ___ ___   _   ___
+ / __| /_\ | __/ __| /_\ | _ \
+| (__ / _ \| _|\__ \/ _ \|   /
+ \___/_/ \_\___|___/_/ \_\_|_\
+'''.strip("\n").splitlines()
+
+
 def greet() -> None:
     """What the prompt loop opens with: on a terminal the ape, shaded head to foot; one line otherwise."""
     if not ERR.is_terminal:
@@ -376,8 +384,9 @@ def greet() -> None:
         return
     rows = (MASCOT_EVOLVE if evolving() else MASCOT).strip("\n").splitlines()
     width = max(map(len, rows)) + 4
-    labels = ({3: ("CAESAR IS EVOLVING", f"bold {ACCENT}"), 4: ("it may rewrite itself. it asks first.", "dim"), 5: ("/evolve again to stand down", "dim")}
-              if evolving() else {3: ("caesar", "bold"), 4: ("a task, or /help", "dim")})
+    labels = {i: (line, f"bold {ACCENT}") for i, line in enumerate(WORDMARK)}
+    labels.update({4: ("CAESAR IS EVOLVING", f"bold {ACCENT}"), 5: ("it may rewrite itself. it asks first.", "dim"), 6: ("/evolve again to stand down", "dim")}
+                  if evolving() else {4: ("the coding agent that learns how you work", "dim"), 5: ("and rebuilds itself to match", "dim"), 6: ("a task, or /help", "dim")})
     for i, row in enumerate(rows):
         shade = "#%02x%02x%02x" % tuple(round(a + (b - a) * i / (len(rows) - 1)) for a, b in zip(TOP, BOTTOM))
         say(ERR, (row.ljust(width), "bold " + shade), labels.get(i, ""))
