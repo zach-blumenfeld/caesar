@@ -121,9 +121,11 @@ dawn's folders) is under `~/.local/share/caesar/profiles/NAME/`; backups go to
 ## Memory
 
 Caesar keeps the rules and preferences you give it (where you work, how you like things written)
-between sessions, in one local SQLite file: `~/.local/share/caesar/memory.db`, or `$CAESAR_MEMORY`.
-It is free and stays on this machine: no service, no key, and no dependency beyond Python's own
-`sqlite3` (searched with FTS5 where the build has it).
+between sessions, in one local Relate file (Neo4j's embedded Cypher database, the engine AIP already
+runs on): `~/.local/share/caesar/memory.rl`, or `$CAESAR_MEMORY`. It is free and stays on this
+machine: no service, no key, and no new dependency, since `relate-db` already comes with AIP. Each
+item is a `(:Memory {id, text, added})` node. Relate lets one process hold the file at a time, so a
+second Caesar using it at that moment sees no memory for that turn.
 
 - `/remember I work at Neo4j; keep replies short` keeps one item.
 - `/memory` lists what is kept, each with a number.
@@ -288,7 +290,7 @@ src/caesar/cli.py                    the terminal around it: flags, the prompt, 
 src/caesar/config.py                 the models by name, and the decision model
 src/caesar/setup.py                  the first-run walk-through
 src/caesar/profile.py                profiles: the memory each runs on, starting it, backup
-src/caesar/memory.py                 the rules and preferences you asked it to keep: a local SQLite file
+src/caesar/memory.py                 the rules and preferences you asked it to keep: a local Relate file
 src/caesar/dawn.py                   dawn: what a model may see of past sessions, and what it may do alone
 src/caesar/sandbox.py                the sandbox around what the procedure runs
 src/caesar/show.py                   a session's runs as an outline, for --history
