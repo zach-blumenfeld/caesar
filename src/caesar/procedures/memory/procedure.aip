@@ -1,0 +1,28 @@
+Procedure memory
+  "Keep the person's rules and preferences in one local Relate file: remember one, list them, forget one by its number, or recall the ones an agent should be shown for a task."
+
+  Use_When "A rule or preference of the person (where they work, how they like things written) is to be kept between sessions."
+  Use_When "The stored rules and preferences are to be listed, or one is to be forgotten by its number."
+  Use_When "A procedure or an agent needs the person's stored rules and preferences recalled for a task before it starts."
+  Do_Not_Use_When "The thing to keep is a document, a secret or the record of a run: this holds short rules and preferences only."
+  Requires python 3.10
+
+Start "The action to carry out on the memory store, and the text it works on." {
+  action: string "One of remember, list, forget, recall."
+  text: string "The rule to remember, the number of the memory to forget, or the task to recall for; an empty string when not needed."
+  Next_Step act
+}
+
+Execute act "Carry out the action on the store file (the CAESAR_MEMORY path, else ~/.local/share/caesar/memory.rl) and say what was done." {
+  Read action, text
+  Run_Script scripts/memory_step.py
+  Produce memories: string
+          confirmation: string
+          store: string
+          ok: true_or_false
+  Next_Step end
+}
+
+End "The stored, listed, forgotten or recalled memories as plain text, a one-line confirmation, the store file used, and whether the action was carried out." {
+  Read memories, confirmation, store, ok
+}

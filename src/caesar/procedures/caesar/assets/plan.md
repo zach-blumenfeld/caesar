@@ -61,12 +61,6 @@ this page between calls: a comment line stands where one part ends, and means no
 
 <!-- cache -->
 
-## What you know of the person
-
-Rules and preferences the person asked Caesar to keep (where they work, how they like things written). Follow them; they hold for every task. Empty when none are stored. The person adds one with /remember and removes one with /forget; you cannot change them.
-
-{memory}
-
 ## Earlier in this conversation
 
 What the person asked before this task and what you ended each with, oldest first; empty when

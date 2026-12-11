@@ -26,7 +26,7 @@ from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
 from caesar.chat import Chat, cached_of
-from caesar import dawn, memory, sandbox
+from caesar import dawn, sandbox
 from caesar import profile as profiles
 from caesar import setup, show
 from caesar.config import USES, ConfigError, config_path, export_decision, init, load
@@ -271,7 +271,7 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
     return 0 if isinstance(result, Done) else 1
 
 
-COMMANDS = ("/backup", "/forget", "/memory", "/remember", "/bg", "/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
+COMMANDS = ("/backup", "/bg", "/help", "/models", "/session", "/history", "/profile", "/setup", "/console", "/evolve", "/dawn", "/init", "/exit", "/quit")
 
 
 def line_reader():
@@ -353,9 +353,6 @@ HELP = """\
 /setup    the walk-through again: models, memory, a new profile
 /bg       what caesar is doing in the background, and what has come back
 /backup   copy this profile's procedures and runs out to plain files (`/backup DIR` says where)
-/remember keep a rule or preference for every later task (`/remember I work at Neo4j; keep replies short`)
-/memory   list what is kept, with the number each has
-/forget   drop one kept item by its number (`/forget 3`)
 /console  open the console in the browser: every run on this profile, step by step (or ask caesar to; outside: caesar --console)
 /evolve   turn evolve mode on or off: on, caesar may change and republish its own procedure, asking each time
 /dawn     build procedures from your past work (Claude or Codex sessions, a folder), unattended; again later, it goes on from there
@@ -688,24 +685,6 @@ def command(text: str, models, session: str = "", console_url: str | None = None
             problem("there is no profile to back up; /setup makes one", OUT)
         else:
             show_backup(profile, text.partition(" ")[2].strip())
-    elif name == "/remember":
-        what = text.partition(" ")[2].strip()
-        if what:
-            say(OUT, "kept as ", (f"#{memory.add(what)}", f"bold {ACCENT}"), (f"  in {memory.path()}", "dim"))
-        else:
-            problem("/remember needs the rule or preference to keep", OUT)
-    elif name == "/memory":
-        rows = memory.everything()
-        for key, what in rows:
-            say(OUT, (f"#{key}", f"bold {ACCENT}"), "  " + what)
-        if not rows:
-            say(OUT, "caesar: nothing is kept yet; /remember adds a rule or preference")
-    elif name == "/forget":
-        number = text.partition(" ")[2].strip().lstrip("#")
-        if number.isdigit() and memory.forget(int(number)):
-            say(OUT, "dropped ", (f"#{number}", f"bold {ACCENT}"))
-        else:
-            problem("/forget needs the number of a kept item; /memory lists them", OUT)
     elif name == "/console":
         if profile is None:
             problem("there is no profile to open a console on; /setup makes one", OUT)
