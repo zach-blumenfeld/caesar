@@ -415,3 +415,67 @@ def test_the_web_verbs_read_only_public_pages():
     title, text = act.text_of("<html><head><title>A &amp; B</title><style>p{}</style></head><body><script>steal()</script><h1>Hi</h1><p>one<br>two</p></body></html>")
     assert title == "A & B" and "steal" not in text and text.splitlines() == ["Hi", "one", "two"]
     assert act.web_search({"query": ""})["status"] == "refused"
+
+
+def test_a_pause_is_sent_once_and_in_order_of_how_long_it_stays_the_same():
+    """The state a prompt already shows is not sent again, and what never changes leads."""
+    from types import SimpleNamespace
+
+    from aip.chat import message_for
+    from caesar.chat import MARK, arrange
+
+    def pause(prompt, state):
+        task = SimpleNamespace(index=0, prompt=prompt, state=state, references=[], answer_with={"verb": "choice"}, labels={}, data={"passes": [{"loop": "work", "pass": 3}]})
+        return SimpleNamespace(step="plan", tasks=[task], hint="answer with a verb")
+
+    state = {"task": "count the words", "trail": "read a.md\n12 words"}
+    prompt = f"# Rules\n\nSay one verb.\n\n{MARK}\n\n## The task\n\ncount the words\n\n{MARK}\n\n## Earlier verbs\n\nread a.md\n12 words\n"
+    parts = arrange(message_for(None, pause(prompt, state))[1]["content"])
+    assert len(parts) == 3 and MARK not in "".join(parts)
+    assert "Say one verb." in parts[0] and "## Answer with" in parts[0] and "count the words" not in parts[0]
+    assert "count the words" in parts[1] and "12 words" in parts[2] and "work pass 3" in parts[2]
+    assert "State it reads" not in "".join(parts) and "".join(parts).count("count the words") == 1
+
+    hidden = arrange(message_for(None, pause("# Rules\n\nSay one verb.\n", state))[1]["content"])      # the prompt shows no state: it is kept
+    assert "State it reads" in hidden[-1] and "count the words" in hidden[-1] and "## Answer with" in hidden[0]
+
+
+def test_plan_marks_where_its_parts_end():
+    from caesar.chat import MARK
+
+    text = (PROCEDURE / "assets" / "plan.md").read_text(encoding="utf-8")
+    fixed, task, step = text.split(MARK)
+    assert "{" not in fixed.replace("{}", "") and "{earlier}" in task and "{catalog}" in task and "{trail}" in step and "{outcome}" in step
+
+
+def test_each_provider_is_asked_in_the_shape_it_caches():
+    """Anthropic on its own API with marks, OpenRouter in the OpenAI shape with marks, any other endpoint a plain string."""
+    import httpx
+
+    from caesar.chat import MARK, STATE, Chat, cached_of
+
+    seen = {}
+
+    def answer(request):
+        seen["path"], seen["body"] = request.url.path, json.loads(request.content)
+        if request.url.path.endswith("/messages"):
+            return httpx.Response(200, json={"model": "m", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "{}"}],
+                                             "usage": {"input_tokens": 5, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 5, "output_tokens": 2}})
+        return httpx.Response(200, json={"model": "m", "choices": [{"message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
+                                         "usage": {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 64}}})
+
+    text = f"# Procedure step: plan\n\nRules.\n{MARK}\ntask: t\n{STATE}" + json.dumps({"task": "t"}, indent=1) + "\n```\n\n## Answer with\n```json\n{}\n```\n"
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": text}]
+    web = httpx.Client(transport=httpx.MockTransport(answer))
+
+    reply = Chat("https://api.anthropic.com/v1", "k", "m", session=web)(messages)
+    parts = seen["body"]["messages"][0]["content"]
+    assert seen["path"] == "/v1/messages" and seen["body"]["system"] == "s" and "cache_control" in parts[0] and "cache_control" not in parts[-1]
+    assert (reply.content, reply.prompt_tokens, cached_of(reply)) == ("{}", 100, 90)
+
+    Chat("https://openrouter.ai/api/v1", "k", "m", session=web)(messages)
+    assert seen["path"].endswith("/chat/completions") and "cache_control" in seen["body"]["messages"][1]["content"][0]
+
+    reply = Chat("http://localhost:11434/v1", None, "m", session=web)(messages)
+    sent = seen["body"]["messages"][1]["content"]
+    assert isinstance(sent, str) and sent.index("Rules.") < sent.index("task: t") and "State it reads" not in sent and cached_of(reply) == 64

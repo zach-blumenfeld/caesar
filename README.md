@@ -118,6 +118,21 @@ this machine (its server's configuration with the database password, its log, th
 dawn's folders) is under `~/.local/share/caesar/profiles/NAME/`; backups go to
 `~/.local/share/caesar/backups/`.
 
+## Memory
+
+Caesar keeps the rules and preferences you give it (where you work, how you like things written)
+between sessions, in one local SQLite file: `~/.local/share/caesar/memory.db`, or `$CAESAR_MEMORY`.
+It is free and stays on this machine: no service, no key, and no dependency beyond Python's own
+`sqlite3` (searched with FTS5 where the build has it).
+
+- `/remember I work at Neo4j; keep replies short` keeps one item.
+- `/memory` lists what is kept, each with a number.
+- `/forget 3` drops one.
+
+What is kept goes to the agent as the `memory` input of its `plan` step on every task, up to 4,000
+characters; past that, the items that match the task come first, then the newest. The agent reads
+memory and cannot change it: only you can, with the commands above. Sub-agents get it too.
+
 ## Seeing what it did
 
 `caesar --console` (or `/console`, or asking caesar to show the console) starts the aip console on
@@ -273,6 +288,7 @@ src/caesar/cli.py                    the terminal around it: flags, the prompt, 
 src/caesar/config.py                 the models by name, and the decision model
 src/caesar/setup.py                  the first-run walk-through
 src/caesar/profile.py                profiles: the memory each runs on, starting it, backup
+src/caesar/memory.py                 the rules and preferences you asked it to keep: a local SQLite file
 src/caesar/dawn.py                   dawn: what a model may see of past sessions, and what it may do alone
 src/caesar/sandbox.py                the sandbox around what the procedure runs
 src/caesar/show.py                   a session's runs as an outline, for --history

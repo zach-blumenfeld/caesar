@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HOME = Path.home()
@@ -79,6 +81,7 @@ def install() -> bool:
 
         run_script.sandboxed = True
         steps.run_script = run_script
+    give_gh_token()
     STATE["on"] = True
     os.environ["CAESAR_SANDBOX"] = "1"                   # the scripts say so when a command is stopped by it
     return True
@@ -87,3 +90,19 @@ def install() -> bool:
 def off() -> None:
     STATE["on"] = False
     os.environ["CAESAR_SANDBOX"] = "0"
+
+
+def give_gh_token() -> None:
+    # gh cannot read its own folder in the sandbox, so the harness, which sits outside it, asks
+    # `gh auth token` and hands the token on, with an empty config folder for gh to use.
+    if os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or not shutil.which("gh"):
+        return
+    try:
+        done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return
+    token = done.stdout.strip()
+    if done.returncode or not token:
+        return
+    os.environ["GH_TOKEN"] = token
+    os.environ["GH_CONFIG_DIR"] = tempfile.mkdtemp(prefix="caesar-gh-")

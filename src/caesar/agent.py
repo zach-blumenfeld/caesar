@@ -15,6 +15,8 @@ from pathlib import Path
 from aip import Client, Done, Paused
 from aip.chat import answer_once
 
+from caesar import memory
+
 PROCEDURE = Path(__file__).parent / "procedures" / "caesar"
 AGENT, SUBAGENT, BATCH = "caesar", "subagent", 64       # the run's agent; the step a sub-agent answers; a delegate is one pause
 GENERAL = "general"                                     # the model the first agent runs on
@@ -60,7 +62,7 @@ class Caesar:
         client = self.client()                           # one per agent: agents run at once, and a client keeps state
         self.on_event({"event": "agent", "session": session, "depth": depth, "model": model, "task": text})
         listed = "\n".join(f"- {name}: {self.uses.get(name) or 'no description'}" + (" (yours)" if name == model else "") for name in self.models)
-        inputs = {"task": text, "earlier": earlier, "outcome": "", "limits": self.limits.say(depth), "models": listed}
+        inputs = {"task": text, "earlier": earlier, "memory": memory.recall(text), "outcome": "", "limits": self.limits.say(depth), "models": listed}
         r, why = client.run(PROCEDURE, inputs, agent=AGENT, session=session, batch=BATCH, workdir=self.workdir), None
         while isinstance(r, Paused) and why is None:
             if r.step == SUBAGENT or r.step.startswith(SUBAGENT + "_"):

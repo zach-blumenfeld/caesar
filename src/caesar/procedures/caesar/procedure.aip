@@ -38,6 +38,7 @@ Procedure caesar
 Start "The task, and what was said earlier in the session; outcome is empty to begin." {
   task: string    "What is to be done, in the requester's words."
   earlier: string "Empty in a new session; on a later turn, the session so far: each task the person gave and what the agent ended it with."
+  memory: string  "The rules and preferences the person asked Caesar to keep, one per line; empty when there are none."
   outcome: string "Empty to begin; inside the run it is what the last verb came to."
   limits: string  "What this agent may do: how deep it is, and whether and how widely it may delegate."
   models: string  "The models a sub-agent may be given, by name, with what each is for."
@@ -60,7 +61,7 @@ Loop work Until done, At_Most 60, Else_Exit {
   }
 
   Task_Agent plan "Say the next verb to use and its arguments, or finish with the result or a question for the person." {
-    Read task, earlier, catalog, trail, outcome, limits, models
+    Read task, earlier, memory, catalog, trail, outcome, limits, models
     Prompt assets/plan.md
     Use references/verbs.md "The verbs, their arguments and what each answers with."
     Produce verb: choice [search, runs, run, resume, publish, shell, read, write, fetch, web_search, delegate, finish] "The verb to use next."
