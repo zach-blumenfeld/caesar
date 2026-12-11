@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "name": "tone",
+      "question": "Does the tone suit this kind of message and the person it goes to, and is it still the person's own voice? Quote any line that is off and say why, or say the tone holds.",
+      "needs_incoming": false
+    },
+    {
+      "name": "attachments",
+      "question": "Does the text mention an attachment, an enclosed or attached file, a screenshot or anything else that would have to be attached? This procedure cannot attach files: quote every such mention so the person attaches it themselves, or say there is none.",
+      "needs_incoming": false
+    },
+    {
+      "name": "answers_incoming",
+      "question": "What did the incoming message actually ask, and does the message answer each thing it asked? List anything that was asked and is not answered, or say everything is answered.",
+      "needs_incoming": true
+    },
+    {
+      "name": "sales_pitch",
+      "question": "Is there leftover sales-pitch language: hype, superlatives, a hard sell, marketing phrasing? Quote each instance, or say there is none.",
+      "needs_incoming": false
+    }
+  ]
+}

@@ -13,3 +13,4 @@ dist/
 *.pem
 *.key
 docs/USER_EXPERIENCE.md
+notes/

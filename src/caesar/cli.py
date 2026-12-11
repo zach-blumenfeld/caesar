@@ -18,13 +18,14 @@ from pathlib import Path
 import time
 
 from aip import AipError, Client, Done
-from aip.chat import ChatClient, ChatError
+from aip.chat import ChatError
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.text import Text
 
 from caesar.agent import AGENT, GENERAL, PROCEDURE, Caesar, Limits
+from caesar.chat import Chat, cached_of
 from caesar import dawn, sandbox
 from caesar import profile as profiles
 from caesar import setup, show
@@ -61,7 +62,7 @@ class Counted:
 
     def __init__(self, chat):
         self.chat, self.lock = chat, threading.Lock()
-        self.calls = self.prompt = self.completion = 0
+        self.calls = self.prompt = self.completion = self.cached = 0      # cached: prompt tokens the provider had kept
         self.name, self.on_reply = "", None              # set by `main` to show each verb as it is chosen
         self.waiting: dict[int, float] = {}              # the calls under way, each with when it began
 
@@ -78,13 +79,14 @@ class Counted:
             self.calls += 1
             self.prompt += reply.prompt_tokens
             self.completion += reply.completion_tokens
+            self.cached += cached_of(reply)
         return reply
 
 
 def models_of(config, name: str | None) -> tuple[dict[str, Counted], dict[str, str], dict[str, str]]:
     """The chat of every configured model, what each is for, and its model id. With no
     `general` in the file it is the model `aip config agent` names; `name` is asked of it instead."""
-    chats = {m.name: ChatClient(m.uri, m.key, m.model, timeout=m.timeout, retries=1) for m in config.models.values()}
+    chats = {m.name: Chat(m.uri, m.key, m.model, timeout=m.timeout, retries=1) for m in config.models.values()}
     uses = {m.name: m.use for m in config.models.values()}
     if GENERAL not in chats:
         chats, uses = {GENERAL: Client().chat(), **chats}, {GENERAL: USES[GENERAL], **uses}
@@ -263,7 +265,7 @@ def turn(caesar: Caesar, first: str, text: str, session: str, quiet: bool = Fals
         OUT.print(Markdown(note)) if OUT.is_terminal else print(note)
     else:
         problem(f"left paused at {result.step} (run {result.run_id}): {caesar.gave_up}")
-    spent = "; ".join(f"{name} {chat.calls} calls, {chat.prompt} + {chat.completion} tokens"
+    spent = "; ".join(f"{name} {chat.calls} calls, {chat.prompt} + {chat.completion} tokens" + (f" ({100 * chat.cached // max(1, chat.prompt)}% of input cached)" if chat.cached else "")
                       for name, chat in caesar.models.items() if chat.calls)
     say(ERR, (f"[{time.monotonic() - began:.0f}s; session {session}; {spent or 'no model calls'}; {caesar.started} sub-agents; /history or caesar --history {session}{'; console ' + console_url if console_url else ''}]", "dim"))
     return 0 if isinstance(result, Done) else 1
@@ -312,7 +314,24 @@ def line_reader():
     if not kept.exists() and old.is_file():
         lines = [line.replace("\\040", " ") for line in old.read_text(errors="replace").splitlines() if line and not line.startswith("_HiStOrY")]
         kept.write_text("".join(f"\n# carried over\n+{line}\n" for line in lines), encoding="utf-8")
-    session = PromptSession(history=FileHistory(str(kept)), lexer=Slash(), completer=Commands(), complete_while_typing=True,
+    from prompt_toolkit.key_binding import KeyBindings
+    keys = KeyBindings()
+
+    @keys.add("enter")
+    def _enter(event):
+        """A backslash before Enter starts a new line; plain Enter sends."""
+        buffer = event.current_buffer
+        if buffer.document.text_before_cursor.endswith("\\"):
+            buffer.delete_before_cursor(1)
+            buffer.insert_text("\n")
+        else:
+            buffer.validate_and_handle()
+
+    @keys.add("escape", "enter")
+    def _newline(event):
+        event.current_buffer.insert_text("\n")
+
+    session = PromptSession(history=FileHistory(str(kept)), lexer=Slash(), completer=Commands(), complete_while_typing=True, key_bindings=keys,
                             color_depth=ColorDepth.DEPTH_1_BIT if OUT.no_color else None)
 
     def read() -> str:

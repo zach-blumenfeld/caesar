@@ -1,0 +1,160 @@
+Procedure message_draft
+  "Revise a short message the person drafted (an email, a reply, a chat message, a social post, a GitHub comment and the like), check it, and hand back the text with its changes, cuts, checks and open questions; it drafts only and never sends."
+
+  Use_When "The person has a rough draft or an intent for a short message (email, reply, Slack or DM, LinkedIn message, text, PR or issue comment, social post, forum post) and wants it cleaned up, not sent."
+  Use_When "The person asks for a final check of a message before sending it themselves: names, dates, links, claims, tone, attachments, whether it answers what was asked."
+  Do_Not_Use_When "The text is a long document such as a report or a proposal."
+  Do_Not_Use_When "The message is to be sent, posted or submitted somewhere: this only drafts."
+  Requires python 3.10
+
+# No step here sends, posts, submits or attaches anything. The only outward action is the web
+# lookup in look_up, which reads pages. Per-kind rules are in references/kinds.md, the built-in
+# dont-care list in assets/dont_care.json, the final checks in assets/final_checks.json.
+
+Start "A rough draft of a short message, what it replies to, and how hard to check it." {
+  kind: string "The kind of message: email, reply, Slack or DM, LinkedIn message, text, PR or issue comment, social post, forum post, or anything else; an empty string means infer it from the draft and say what was assumed."
+  incoming: string "The message being replied to, or an empty string."
+  draft: string "The person's rough draft, or what they intend to say."
+  mode: string "light or final; an empty string means light, the default."
+  dont_care: string "Extra things the person does not care about for this message, separated by commas; an empty string when there are none. Accommodation and travel are built in."
+  Next_Step prepare
+}
+
+Execute prepare "Settle the mode, see whether there is a draft, build the dont-care list and pick the final checks that apply." {
+  Read draft, incoming, mode, dont_care
+  Run_Script scripts/prepare.py
+  Use assets/dont_care.json
+  Use assets/final_checks.json
+  Produce mode_used: choice [light, final]
+          mode_note: string
+          has_draft: true_or_false
+          dont_care_list: list
+          check_scope: string
+          final_checks: list
+          skipped_checks: list
+  Next_Step by_draft
+}
+
+Route by_draft "With a draft the work goes on; with none the run ends by asking for one." {
+  Read has_draft
+  true  -> revise
+  false -> no_draft
+}
+
+Execute no_draft "There is no draft: return an empty message and one question asking for the draft or intent." {
+  Read draft
+  Run_Script scripts/no_draft.py
+  Produce message: string
+          kind_used: string
+          kind_note: string
+          changes: list
+          cuts: list
+          checks: list
+          open_questions: list
+  Next_Step end
+}
+
+Task_Agent revise "Settle the kind, fix the draft in the person's own voice, and cut what they do not care about. Nothing is sent." {
+  Read kind, incoming, draft, dont_care_list
+  Prompt assets/revise.md
+  Use references/kinds.md "The rules for each kind of message; read it for every draft."
+  Produce fits: true_or_false
+          message: string
+          kind_used: string
+          kind_note: string
+          changes: list
+          cuts: list
+          revise_questions: list
+  Next_Step by_fit
+}
+
+Route by_fit "A message goes on to its checks; a long document is not revised and the run ends saying so." {
+  Read fits
+  true  -> list_lookups
+  false -> long_document
+}
+
+Execute long_document "The draft is a long document, which this procedure does not cover: say so under the open questions." {
+  Read revise_questions
+  Run_Script scripts/long_document.py
+  Produce checks: list
+          open_questions: list
+  Next_Step end
+}
+
+Task_Agent list_lookups "List what in the message is to be looked up on the web: only what looks uncertain in light mode, everything in final mode." {
+  Read message, incoming, draft, check_scope
+  Prompt assets/lookups.md
+  Produce lookups: list
+  Next_Step sort_lookups
+}
+
+Execute sort_lookups "Count the items to look up, and keep to the cap of 40." {
+  Read lookups
+  Run_Script scripts/sort_lookups.py
+  Produce needs_search: true_or_false
+          lookup_items: list
+          lookups_over_cap: list
+  Next_Step by_search
+}
+
+Route by_search "Something to look up is searched for; nothing to look up means no search is run." {
+  Read needs_search
+  true  -> each_lookup
+  false -> skip_search
+}
+
+For each_lookup Over lookup_items As lookup, At_Most 40, Collect finding Into findings {
+  Task_Agent look_up "Look one item up on the web and report what was found and where. Read only; send nothing." {
+    Read lookup, message
+    Prompt assets/look_up.md
+    Produce finding: object
+    Continue
+  }
+
+  Next_Step by_mode
+}
+
+Execute skip_search "Record that no web check was run, and why." {
+  Read mode_used
+  Run_Script scripts/skip_search.py
+  Produce findings: list
+  Next_Step by_mode
+}
+
+Route by_mode "Light mode is finished here; final mode goes on to the final checks." {
+  Read mode_used
+  light -> assemble_light
+  final -> each_final_check
+}
+
+For each_final_check Over final_checks As final_check, At_Most 12, Collect check_result Into final_results {
+  Task_Agent run_final_check "Do one final check of the message and report what was found. Change nothing; send nothing." {
+    Read final_check, message, incoming, kind_used
+    Prompt assets/final_check.md
+    Produce check_result: object
+    Continue
+  }
+
+  Next_Step assemble_final
+}
+
+Execute assemble_light "Put the web findings into one list of checks and gather the open questions." {
+  Read findings, lookups_over_cap, revise_questions
+  Run_Script scripts/assemble.py
+  Produce checks: list
+          open_questions: list
+  Next_Step end
+}
+
+Execute assemble_final "Put the web findings and the final checks into one list of checks and gather the open questions." {
+  Read findings, lookups_over_cap, revise_questions, final_results, skipped_checks
+  Run_Script scripts/assemble.py
+  Produce checks: list
+          open_questions: list
+  Next_Step end
+}
+
+End "The person has the revised message to send themselves, with every change, cut and check listed and the questions left open. Nothing was sent." {
+  Read message, kind_used, kind_note, mode_used, mode_note, changes, cuts, checks, open_questions
+}

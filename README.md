@@ -118,6 +118,29 @@ this machine (its server's configuration with the database password, its log, th
 dawn's folders) is under `~/.local/share/caesar/profiles/NAME/`; backups go to
 `~/.local/share/caesar/backups/`.
 
+## Memory
+
+The rules and preferences you want kept between sessions (where you work, how you like things
+written) are an AIP procedure, `memory`, not part of caesar's loop. It keeps them in one local
+Relate file (Neo4j's embedded Cypher database, the engine AIP already runs on):
+`~/.local/share/caesar/memory/memory.rl`, or the path in `$CAESAR_MEMORY`. It is free, stays on this
+machine, and adds no dependency: `relate-db` already comes with AIP. Each item is a
+`(:Memory {id, text, added})` node, and ids keep counting after a forget.
+
+Its inputs are `action` (`remember`, `list`, `forget` or `recall`) and `text` (the rule, the number
+to forget, or the task to recall for; empty when not needed):
+
+```
+aip run memory --inputs '{"action": "remember", "text": "I work at Neo4j; keep replies short"}'
+aip run memory --inputs '{"action": "list", "text": ""}'
+aip run memory --inputs '{"action": "forget", "text": "1"}'
+```
+
+A procedure that should know your rules starts by running `memory` with `recall` and the task, or
+copies `scripts/memory_store.py` from the `memory` folder and calls `recall(task)`. See
+`src/caesar/procedures/memory/assets/reuse.md`. Relate lets one process hold the file at a time, so
+a recall that finds it busy or unopenable returns nothing instead of failing.
+
 ## Seeing what it did
 
 `caesar --console` (or `/console`, or asking caesar to show the console) starts the aip console on
@@ -273,6 +296,7 @@ src/caesar/cli.py                    the terminal around it: flags, the prompt, 
 src/caesar/config.py                 the models by name, and the decision model
 src/caesar/setup.py                  the first-run walk-through
 src/caesar/profile.py                profiles: the memory each runs on, starting it, backup
+src/caesar/procedures/memory/           the memory procedure: remember, list, forget, recall, on a local Relate file
 src/caesar/dawn.py                   dawn: what a model may see of past sessions, and what it may do alone
 src/caesar/sandbox.py                the sandbox around what the procedure runs
 src/caesar/show.py                   a session's runs as an outline, for --history
